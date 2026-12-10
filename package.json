@@ -1,6 +1,6 @@
 {
   "name": "ipad-testapp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Test-App für den iPad-Host (Frontend und Backend)",
   "main": "app.js",
