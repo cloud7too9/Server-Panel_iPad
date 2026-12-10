@@ -1,7 +1,8 @@
 # Baut die App und veröffentlicht sie als GitHub-Release für den iPad-Host.
 #
 # Ablauf:
-#   1. Version in package.json erhöhen (z. B. 0.1.0 → 0.2.0) und committen
+#   1. Auf main pushen: Der Workflow "Version erhöhen" (version.yml) setzt die
+#      Version in package.json automatisch hoch (z. B. 0.3.0 → 0.3.1)
 #   2. Actions → "Release" → "Run workflow"
 #      Häkchen "Vorabversion" → nur Backends im Kanal "Vorabversion" bekommen das Update
 #

@@ -2,9 +2,18 @@
 
 Test-App (Frontend und Backend) für den iPad-Host.
 
+## Versionsnummer
+
+Jeder Push auf `main` erhöht die Version in `package.json` automatisch um eine Patch-Stelle,
+z. B. `0.3.0` → `0.3.1` (Workflow **Version erhöhen**). Die Action committet die neue Version
+selbst; lokal danach `git pull`, bevor du weiterarbeitest.
+
+- Größerer Sprung (z. B. `0.3.1` → `0.4.0`): Version im eigenen Commit von Hand setzen, dann erhöht die Action nichts.
+- Reine Doku-Änderungen (`*.md`, `.gitignore`, `.github/`) erhöhen die Version nicht.
+
 ## Neue Version veröffentlichen
 
-1. `version` in `package.json` erhöhen, z. B. `0.1.0` → `0.2.0`
+1. Änderungen auf `main` pushen und warten, bis **Version erhöhen** durchgelaufen ist
 2. **Actions → Release → Run workflow**
 3. Auf dem iPad den Launcher neu starten: Er lädt die neue Version und startet sie
 
