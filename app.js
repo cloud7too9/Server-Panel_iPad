@@ -99,7 +99,20 @@ function json(status, obj) {
   };
 }
 
+function header(req, name) {
+  const h = req.headers || {};
+  if (h[name] !== undefined) return h[name];
+  const key = Object.keys(h).find(function (k) { return k.toLowerCase() === name; });
+  return key === undefined ? undefined : h[key];
+}
+
+// Schutz vor CSRF: Ein Formular oder fetch() von einer fremden Seite darf nur
+// "einfache" Content-Types senden (z. B. text/plain), ohne dass der Browser vorher
+// nachfragt. application/json erzwingt diese Nachfrage (Preflight), und die
+// beantwortet der Server nicht – fremde Seiten kommen so nicht durch.
 function parseBody(req) {
+  const type = String(header(req, 'content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') throw new HttpError(415, 'Content-Type muss application/json sein');
   if (!req.body || !req.body.length) return {};
   try {
     return JSON.parse(req.body.toString('utf8'));
@@ -351,7 +364,7 @@ const FRONTEND = String.raw`<!doctype html>
 
 <script>
 (function () {
-  var state = { connected: false, revision: -1, items: [], timer: null, pendingAdd: null };
+  var state = { connected: false, revision: -1, items: [], timer: null, pendingAdd: null, pollError: null };
   var $ = function (id) { return document.getElementById(id); };
 
   function newId() {
@@ -411,20 +424,46 @@ const FRONTEND = String.raw`<!doctype html>
     $('overlay').classList.add('show');
   }
 
-  function handleError(err) {
-    if (err && err.network) connectionLost();
-    else toast('Unerwarteter Fehler');
+  // Server hat geantwortet, aber mit einem Fehlerstatus (z. B. 500)
+  function serverError(r) {
+    var err = new Error((r.data && r.data.error) || ('Serverfehler ' + r.status));
+    err.server = true;
+    return err;
   }
 
+  function errorText(err) {
+    return err && err.server ? err.message : 'Unerwarteter Fehler';
+  }
+
+  function handleError(err) {
+    if (err && err.network) connectionLost();
+    else toast(errorText(err));
+  }
+
+  // Läuft immer weiter, außer bei Verbindungsverlust: Dann übernimmt "Erneut verbinden".
   function poll() {
     clearTimeout(state.timer);
     return api('GET', '/api/health').then(function (r) {
+      if (r.status !== 200) throw serverError(r);
       setConnected(true);
       renderInfo(r.data);
       if (r.data.revision !== state.revision) return loadTodos();
     }).then(function () {
-      state.timer = setTimeout(poll, 3000);
-    }, handleError);
+      state.pollError = null;
+      return true;
+    }, function (err) {
+      if (err && err.network) {
+        connectionLost();
+        return false;
+      }
+      // Gleichen Fehler nicht alle 3 Sekunden erneut melden
+      var text = errorText(err);
+      if (text !== state.pollError) toast(text);
+      state.pollError = text;
+      return true;
+    }).then(function (weiter) {
+      if (weiter) state.timer = setTimeout(poll, 3000);
+    });
   }
 
   $('reconnect').addEventListener('click', function () {
@@ -444,6 +483,8 @@ const FRONTEND = String.raw`<!doctype html>
 
   function loadTodos() {
     return api('GET', '/api/todos').then(function (r) {
+      // Bei einem Fehler die alte Liste stehen lassen statt sie zu leeren
+      if (r.status !== 200) throw serverError(r);
       state.items = r.data.items || [];
       state.revision = r.data.revision;
       renderList();

@@ -23,5 +23,6 @@ Dann `http://localhost:3001/` öffnen.
 - `ctx = { dataDir, log }`: Daten nur in `dataDir` ablegen
 - `req = { method, path, query, headers, body }`
 - `handle()` liefert `{ status, headers, body }`
+- `POST` und `PATCH` verlangen `Content-Type: application/json`, sonst kommt 415 (Schutz vor CSRF durch fremde Webseiten)
 
 Ziel ist Node 18 ohne native Module. `fetch` gibt es auf dem iPad nicht, für HTTP-Anfragen das `https`-Modul nutzen.
