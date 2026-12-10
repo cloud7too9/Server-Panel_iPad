@@ -8,7 +8,7 @@
 #
 # Das Server-Panel findet das Release beim nächsten Suchen (bei Auto-Update von selbst).
 #
-# Vorabversion: "[vorab]" in die Commit-Nachricht schreiben. Dann bekommen nur
+# Vorabversion: "[vorab]" in die erste Zeile der Commit-Nachricht schreiben. Dann bekommen nur
 # Panels das Update, in denen die App auf den Kanal "Vorabversion" gestellt ist.
 #
 # Reine Doku-Änderungen (*.md, .gitignore, .github/) lösen nichts aus.
@@ -144,11 +144,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           SHA: ${{ steps.version.outputs.sha }}
-          VORAB: ${{ contains(github.event.head_commit.message, '[vorab]') }}
           NOTES: ${{ github.event.head_commit.message }}
         run: |
+          # Nur die erste Zeile zählt, damit eine Erklärung im Text nicht versehentlich auslöst
           FLAGS=""
-          if [ "$VORAB" = "true" ]; then FLAGS="--prerelease"; fi
+          case "$(printf '%s\n' "$NOTES" | head -n 1)" in
+            *"[vorab]"*) FLAGS="--prerelease"; echo "Vorabversion" ;;
+          esac
           gh release create "v$VERSION" \
             dist/bundle.js dist/bundle.js.sha256 dist/host.json \
             --target "$SHA" \

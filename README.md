@@ -24,8 +24,8 @@ Einfach auf den Branch `aufgabenliste` pushen. Der Workflow **Release** erledigt
 Im Panel dann **Aktualisieren** tippen. Mit **Automatisch aktualisieren** holt das Panel die neue Version
 selbst (beim Start des Panels und alle 30 Minuten).
 
-- **Vorabversion:** `[vorab]` in die Commit-Nachricht schreiben. Dann bekommen nur Panels das Update,
-  in denen die App auf den Kanal **Vorabversion** gestellt ist.
+- **Vorabversion:** `[vorab]` in die erste Zeile der Commit-Nachricht schreiben, z. B. `Neue Filter [vorab]`.
+  Dann bekommen nur Panels das Update, in denen die App auf den Kanal **Vorabversion** gestellt ist.
 - **Größerer Sprung** (z. B. `0.3.1` → `0.4.0`): Version im eigenen Commit von Hand setzen, dann bleibt sie so.
 - Reine Doku-Änderungen (`*.md`, `.gitignore`, `.github/`) lösen kein Release aus.
 
