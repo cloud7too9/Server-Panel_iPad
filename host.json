@@ -1,6 +1,0 @@
-{
-  "name": "testapp",
-  "entry": "bundle.js",
-  "port": 3001,
-  "minNode": 18
-}

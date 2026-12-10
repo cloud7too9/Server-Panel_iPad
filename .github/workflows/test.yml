@@ -1,0 +1,18 @@
+# Führt die Tests bei jedem Push und Pull Request aus,
+# mit Node 18 wie in Node.js Lab auf dem iPad.
+
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+      - run: node --test
