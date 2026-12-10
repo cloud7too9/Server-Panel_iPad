@@ -1,0 +1,157 @@
+# Veröffentlicht die Aufgabenliste bei jedem Push auf den Branch "aufgabenliste":
+#
+#   1. Version in package.json um eine Patch-Stelle erhöhen (z. B. 0.3.0 → 0.3.1)
+#      und zurückcommitten. Hast du die Version im Push selbst geändert
+#      (z. B. auf 0.4.0), bleibt sie so.
+#   2. Bundle bauen und testen
+#   3. GitHub-Release veröffentlichen: bundle.js, bundle.js.sha256, host.json
+#
+# Das Server-Panel findet das Release beim nächsten Suchen (bei Auto-Update von selbst).
+#
+# Vorabversion: "[vorab]" in die Commit-Nachricht schreiben. Dann bekommen nur
+# Panels das Update, in denen die App auf den Kanal "Vorabversion" gestellt ist.
+#
+# Reine Doku-Änderungen (*.md, .gitignore, .github/) lösen nichts aus.
+
+name: Release
+
+on:
+  push:
+    branches: [aufgabenliste]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - '.github/**'
+
+permissions:
+  contents: write
+
+# Pushes nacheinander abarbeiten, damit sich zwei Releases nicht in die Quere kommen
+concurrency:
+  group: release-aufgabenliste
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aufgabenliste
+          fetch-depth: 0
+
+      # Gleiche Hauptversion wie Node.js Lab auf dem iPad
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Version erhöhen
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          version_at() {
+            git show "$1:package.json" 2>/dev/null | node -e '
+              let s = ""; process.stdin.on("data", (c) => s += c).on("end", () => {
+                try { console.log(JSON.parse(s).version); } catch (e) { console.log(""); }
+              });'
+          }
+
+          OLD=$(version_at "$BEFORE")
+          NEW=$(version_at "$AFTER")
+          if [ -n "$OLD" ] && [ "$OLD" != "$NEW" ]; then
+            echo "Version im Push von Hand geändert ($OLD → $NEW), wird so veröffentlicht."
+          else
+            CURRENT=$(node -p "require('./package.json').version")
+            npm version patch --no-git-tag-version > /dev/null
+            NEXT=$(node -p "require('./package.json').version")
+            echo "Version: $CURRENT → $NEXT"
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Bump version from $CURRENT to $NEXT [skip ci]"
+
+            # Falls inzwischen jemand anderes gepusht hat: neu aufsetzen und erneut versuchen
+            PUSHED=""
+            for i in 1 2 3; do
+              if git push origin HEAD:aufgabenliste; then PUSHED=1; break; fi
+              git pull --rebase origin aufgabenliste
+            done
+            if [ -z "$PUSHED" ]; then
+              echo "::error::Push der neuen Version fehlgeschlagen."
+              exit 1
+            fi
+          fi
+
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Prüfen, ob die Version neu ist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+            echo "::error::Release v${{ steps.version.outputs.version }} existiert schon. Bitte die Version in package.json erhöhen."
+            exit 1
+          fi
+
+      - name: Bundle bauen
+        run: |
+          mkdir -p dist
+          npx --yes esbuild@0.25 app.js \
+            --bundle --platform=node --target=node18 \
+            --define:__APP_VERSION__=\"$VERSION\" \
+            --outfile=dist/bundle.js
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("host.json", "utf8"));
+            m.version = process.env.VERSION;
+            m.commit = process.env.SHA.slice(0, 7);
+            fs.writeFileSync("dist/host.json", JSON.stringify(m, null, 2));
+          '
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ steps.version.outputs.sha }}
+
+      - name: Smoke-Test (Vertrag, Health-Endpunkt, stop)
+        run: |
+          node -e '
+            global.__IPAD_HOST__ = true;
+            const app = require("./dist/bundle.js");
+            for (const k of ["name", "version", "init", "handle"]) {
+              if (!app[k]) { console.error("Vertrag verletzt: " + k + " fehlt"); process.exit(1); }
+            }
+            const dir = require("os").tmpdir() + "/smoke-" + Date.now();
+            app.init({ dataDir: dir, log: console.log })
+              .then(() => app.handle({ method: "GET", path: "/api/health", query: {}, headers: {}, body: Buffer.alloc(0) }))
+              .then((r) => {
+                if (r.status !== 200) { console.error("Health-Check fehlgeschlagen:", r); process.exit(1); }
+                console.log("Smoke-Test ok:", r.body);
+                return typeof app.stop === "function" ? app.stop() : null;
+              })
+              .then(() => process.exit(0))
+              .catch((e) => { console.error(e); process.exit(1); });
+          '
+
+      - name: Prüfsumme erzeugen
+        working-directory: dist
+        run: sha256sum bundle.js > bundle.js.sha256
+
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ steps.version.outputs.sha }}
+          VORAB: ${{ contains(github.event.head_commit.message, '[vorab]') }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          FLAGS=""
+          if [ "$VORAB" = "true" ]; then FLAGS="--prerelease"; fi
+          gh release create "v$VERSION" \
+            dist/bundle.js dist/bundle.js.sha256 dist/host.json \
+            --target "$SHA" \
+            --title "Aufgabenliste v$VERSION" \
+            --notes "$NOTES" \
+            $FLAGS

@@ -1,0 +1,13 @@
+{
+  "name": "ipad-testapp",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Test-App für den iPad-Host (Frontend und Backend)",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
