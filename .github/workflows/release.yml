@@ -3,13 +3,19 @@
 # Ablauf:
 #   1. Version in package.json erhöhen (z. B. 0.1.0 → 0.2.0) und committen
 #   2. Actions → "Release" → "Run workflow"
+#      Häkchen "Vorabversion" → nur Backends im Kanal "Vorabversion" bekommen das Update
 #
-# Das Release enthält: bundle.js, bundle.js.sha256, host.json
+# Das Release enthält: bundle.js, bundle.js.sha256, host.json (mit Version und Commit)
 
 name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      vorab:
+        description: 'Als Vorabversion veröffentlichen'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -48,7 +54,15 @@ jobs:
             --bundle --platform=node --target=node18 \
             --define:__APP_VERSION__=\"${{ steps.version.outputs.version }}\" \
             --outfile=dist/bundle.js
-          cp host.json dist/host.json
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("host.json", "utf8"));
+            m.version = process.env.VERSION;
+            m.commit = process.env.GITHUB_SHA.slice(0, 7);
+            fs.writeFileSync("dist/host.json", JSON.stringify(m, null, 2));
+          '
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
 
       - name: Smoke-Test (Vertrag und Health-Endpunkt)
         run: |
@@ -80,4 +94,5 @@ jobs:
           gh release create "v${{ steps.version.outputs.version }}" \
             dist/bundle.js dist/bundle.js.sha256 dist/host.json \
             --title "v${{ steps.version.outputs.version }}" \
-            --generate-notes
+            --generate-notes \
+            ${{ inputs.vorab && '--prerelease' || '' }}
