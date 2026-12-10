@@ -12,7 +12,7 @@
  *   bundle.js.sha256   Prüfsumme (Ausgabe von sha256sum)
  *   host.json          { name, port, minNode, version, commit }
  *
- * Vertrag von bundle.js (wie in github.com/cloud7too9/ipad-testapp):
+ * Vertrag von bundle.js (Beispiel: Branch aufgabenliste in github.com/cloud7too9/Server-Panel_iPad):
  *   module.exports = { name, version, init(ctx), handle(req), stop() }
  *   ctx = { dataDir, log }               stop() ist optional
  *   req = { method, path, query, headers, body (Buffer) }
@@ -979,7 +979,7 @@ const FRONTEND = String.raw`<!doctype html>
         <button id="add-btn" class="primary" type="submit">Anbinden</button>
       </div>
       <p class="hint">Das Repo muss öffentlich sein und Releases mit bundle.js, bundle.js.sha256 und host.json haben,
-        wie <a href="https://github.com/cloud7too9/ipad-testapp" target="_blank" rel="noopener">ipad-testapp</a>.</p>
+        wie die <a href="https://github.com/cloud7too9/Server-Panel_iPad/tree/aufgabenliste" target="_blank" rel="noopener">Aufgabenliste</a>.</p>
     </form>
   </section>
 

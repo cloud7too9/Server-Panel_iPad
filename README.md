@@ -18,7 +18,8 @@ und die Daten der Apps. Beim nächsten Start laufen alle Apps wieder, die vorher
 
 ## Repo anbinden
 
-Unter **Repo anbinden** `besitzer/repo` oder den GitHub-Link eintragen, z. B. `cloud7too9/ipad-testapp`.
+Unter **Repo anbinden** `besitzer/repo` oder den GitHub-Link eintragen.
+Zum Ausprobieren: `cloud7too9/Server-Panel_iPad` bindet die Beispiel-App **Aufgabenliste** an (siehe unten).
 
 - **Kanal Stabil:** nur normale Releases
 - **Kanal Vorabversion:** auch Releases, die auf GitHub als Vorabversion markiert sind
@@ -29,7 +30,7 @@ Knöpfe: Öffnen, Aktualisieren, Nach Updates suchen, Starten, Stoppen, Neu star
 
 ## So muss ein App-Repo aufgebaut sein
 
-Vorlage: [cloud7too9/ipad-testapp](https://github.com/cloud7too9/ipad-testapp). Das Repo muss **öffentlich** sein.
+Vorlage: die Aufgabenliste im Branch [`aufgabenliste`](https://github.com/cloud7too9/Server-Panel_iPad/tree/aufgabenliste). Das Repo muss **öffentlich** sein.
 Jedes Release braucht diese drei Dateien:
 
 | Datei | Inhalt |
@@ -50,6 +51,12 @@ module.exports = { name, version, init(ctx), handle(req), stop() }
 
 Das Panel setzt `global.__IPAD_HOST__ = true`, bevor es `bundle.js` lädt. Daran erkennt die App,
 dass sie keinen eigenen Server starten soll. Jede App bekommt einen eigenen Server auf dem Port aus ihrer `host.json`.
+
+### Beispiel-App Aufgabenliste
+
+Die Aufgabenliste liegt in diesem Repo im Branch `aufgabenliste`, ohne gemeinsamen Verlauf mit `main`.
+Jeder Push auf diesen Branch veröffentlicht ein Release. Die Releases dieses Repos (`v0.x.y`) gehören also
+zur Aufgabenliste, nicht zum Panel. Deshalb lädt das Panel die Aufgabenliste, wenn du `cloud7too9/Server-Panel_iPad` anbindest.
 
 ## Updates
 
