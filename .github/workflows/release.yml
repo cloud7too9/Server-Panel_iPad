@@ -1,0 +1,83 @@
+# Baut die App und veröffentlicht sie als GitHub-Release für den iPad-Host.
+#
+# Ablauf:
+#   1. Version in package.json erhöhen (z. B. 0.1.0 → 0.2.0) und committen
+#   2. Actions → "Release" → "Run workflow"
+#
+# Das Release enthält: bundle.js, bundle.js.sha256, host.json
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Gleiche Hauptversion wie Node.js Lab auf dem iPad
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Version lesen
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Prüfen, ob die Version neu ist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+            echo "::error::Release v${{ steps.version.outputs.version }} existiert schon. Bitte die Version in package.json erhöhen."
+            exit 1
+          fi
+
+      - name: Bundle bauen
+        run: |
+          mkdir -p dist
+          npx --yes esbuild@0.25 app.js \
+            --bundle --platform=node --target=node18 \
+            --define:__APP_VERSION__=\"${{ steps.version.outputs.version }}\" \
+            --outfile=dist/bundle.js
+          cp host.json dist/host.json
+
+      - name: Smoke-Test (Vertrag und Health-Endpunkt)
+        run: |
+          node -e '
+            global.__IPAD_HOST__ = true;
+            const app = require("./dist/bundle.js");
+            for (const k of ["name", "version", "init", "handle"]) {
+              if (!app[k]) { console.error("Vertrag verletzt: " + k + " fehlt"); process.exit(1); }
+            }
+            const dir = require("os").tmpdir() + "/smoke-" + Date.now();
+            app.init({ dataDir: dir, log: console.log })
+              .then(() => app.handle({ method: "GET", path: "/api/health", query: {}, headers: {}, body: Buffer.alloc(0) }))
+              .then((r) => {
+                if (r.status !== 200) { console.error("Health-Check fehlgeschlagen:", r); process.exit(1); }
+                console.log("Smoke-Test ok:", r.body);
+                process.exit(0);
+              })
+              .catch((e) => { console.error(e); process.exit(1); });
+          '
+
+      - name: Prüfsumme erzeugen
+        working-directory: dist
+        run: sha256sum bundle.js > bundle.js.sha256
+
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" \
+            dist/bundle.js dist/bundle.js.sha256 dist/host.json \
+            --title "v${{ steps.version.outputs.version }}" \
+            --generate-notes
