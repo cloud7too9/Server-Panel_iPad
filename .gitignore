@@ -1,8 +1,5 @@
-# Daten aus dem lokalen Start (node app.js)
-data/
-
-# Build-Ausgabe des Release-Workflows
-dist/
+# Einstellungen, geladene Versionen und Daten der Apps
+panel-data/
 
 node_modules/
 .DS_Store

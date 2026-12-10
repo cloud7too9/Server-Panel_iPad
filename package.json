@@ -1,11 +1,12 @@
 {
-  "name": "ipad-testapp",
-  "version": "0.3.0",
+  "name": "server-panel-ipad",
+  "version": "0.1.0",
   "private": true,
-  "description": "Test-App für den iPad-Host (Frontend und Backend)",
-  "main": "app.js",
+  "description": "Server-Panel für das iPad: bindet GitHub-Repos an, lädt ihre Releases und hält die Apps aktuell",
+  "main": "panel.js",
   "scripts": {
-    "start": "node app.js"
+    "start": "node panel.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
