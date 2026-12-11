@@ -203,3 +203,24 @@ Neu geprüft: Reihenfolge pro ID, Parallelität verschiedener IDs, Busy-Text wä
 Neu geprüft: Start mit Datenordner und `ctx.log`, Host-Flag in der App, doppelter Start/Stopp ohne Wirkung, `wantRunning` bleibt unberührt, Cache nach Stopp leer, Neustart lädt geänderte Datei, Fehler ohne Version (409), Syntaxfehler (500), Vertragsfehler (500), init-Fehler mit stop() und Cache-Löschen (500), belegter Port mit stop() (409), fehlendes und fehlschlagendes stop() im Protokoll. Nicht geprüft: 20-s-Timeout von init() und 5-s-Timeout von stop() (Code unverändert, zu langsam für Tests).
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-09.
+
+## MIG-09 – Versionsverwaltung (11.12.2026)
+
+**Neue Dateien:** `backend/modules/versions/compare.js` (isNewer; parseVersion privat), `installer.js` (install), `switcher.js` (switchTo; cleanupVersions privat), `updater.js` (checkApp, updateApp, rollbackApp, noReleaseText), `scheduler.js` (autoCheck). Test: `test/unit/versions.test.js`.
+
+**Geändert:** `panel.js` enthält keine Versionslogik mehr; addApp (bis MIG-10), API und main nutzen die Module. Der Zeitgeber für autoCheck bleibt in main.
+
+**Verhalten:** unverändert, Code wörtlich übernommen. Downloads in alter Reihenfolge, Prüfkontext aus `getApps()`, keine Registrierung in install. switchTo: stop → current/previous → speichern → ggf. start; bei Fehlschlag zurücksetzen, bei frisch installierter Version skip setzen und löschen, speichern, alte Version starten, Fehler werfen; nach Erfolg aufräumen. Manuelle Operationen sperren nicht selbst, autoCheck sperrt je App genau einmal mit withApp (Fehlerfeld `checkError`). Versionsvergleich unverändert (drei Zifferngruppen).
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 71/71 bestanden |
+| `node18 --test` | 71/71 bestanden |
+
+Neu geprüft (zusätzlich zu den Verhaltenstests für Update, Vorabversion, kaputtes Update, Rollback, Aufräumen und Auto-Update nach Neustart): Texte von noReleaseText, install ohne Registrierung und Start, gestoppte App wird aktualisiert und bleibt gestoppt, Aufräumen auf zwei Versionen, Rollback ohne Vorversion (409), kein Release (404) mit gesetztem lastCheck, erste Version ohne alte Version startet nicht, autoCheck mit Auto-Update aus, übersprungener Version, fehlgeschlagenem Auto-Update (error, skip, Löschen, Speichern, kein neuer Versuch), Suchfehler in `checkError` und Protokoll.
+
+**Bestätigtes Ist-Verhalten (keine Änderung):** R-03 – bei gestoppter App wird eine Version, die nicht startet, ohne Startversuch übernommen. R-15 – starten alte und neue Version nicht, meldet der Fehlertext trotzdem „Version … läuft weiter“, das Protokoll enthält „Auch Version … startet nicht“. Beides ist durch Tests festgehalten, damit es nicht unbemerkt geändert wird.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-10.

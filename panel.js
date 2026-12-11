@@ -23,7 +23,6 @@
  */
 
 const http = require('http');
-const path = require('path');
 const net = require('net');
 
 // ===================================================================== Einstellungen
@@ -32,43 +31,24 @@ const net = require('net');
 const {
   PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES
 } = require('./backend/config');
-const { REQUIRED_ASSETS } = require('./shared/contracts/constants');
 const { PanelError, errText } = require('./backend/utils/errors');
 const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
-const { writeVersion, removeDirectory, listDirectories } = require('./backend/infrastructure/filesystem/versions');
+const { removeDirectory } = require('./backend/infrastructure/filesystem/versions');
 const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
 const { lanAddresses } = require('./backend/infrastructure/network/addresses');
 const { loadState, saveState, getApps, findApp, registerApp, unregisterApp } = require('./backend/infrastructure/storage/state');
-const { downloadAsset } = require('./backend/infrastructure/git/github-client');
 const { latestRelease } = require('./backend/infrastructure/git/releases');
-const { validateChecksum } = require('./backend/modules/contracts/checksum');
-const { parseManifest, validateManifest } = require('./backend/modules/contracts/manifest');
 const { startApp, stopApp, restartApp, isRunning } = require('./backend/modules/services/lifecycle');
 const { exclusive, getBusy } = require('./backend/core/actions/queue');
 const { withApp } = require('./backend/core/actions/execute');
-const { appDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
+const { isNewer } = require('./backend/modules/versions/compare');
+const { install } = require('./backend/modules/versions/installer');
+const { checkApp, updateApp, rollbackApp, noReleaseText } = require('./backend/modules/versions/updater');
+const { autoCheck } = require('./backend/modules/versions/scheduler');
+const { appDir } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
-
-// ===================================================================== Hilfsfunktionen
-
-// "v1.2.3" oder "1.2.3" → [1, 2, 3]
-function parseVersion(v) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
-
-// Ist a neuer als b?
-function isNewer(a, b) {
-  const pa = parseVersion(a);
-  const pb = parseVersion(b);
-  if (!pa || !pb) return a !== b;
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i];
-  }
-  return false;
-}
 
 // ===================================================================== Repo-Adresse
 
@@ -90,113 +70,7 @@ function repoId(repo) {
   return repo.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-// ===================================================================== GitHub
-
-function noReleaseText(app) {
-  return 'Kein Release ' + (app.channel === 'vorab' ? '' : '(ohne Vorabversionen) ') +
-    'mit ' + REQUIRED_ASSETS.join(', ') + ' gefunden';
-}
-
-// Lädt ein Release, prüft es und legt es unter apps/<id>/versions/<tag>/ ab
-async function install(app, rel) {
-  addLog(app.id, 'Lade Version ' + rel.version + ' …');
-  const bundle = await downloadAsset(rel.assets['bundle.js'], 'bundle.js');
-  const shaText = (await downloadAsset(rel.assets['bundle.js.sha256'], 'bundle.js.sha256')).toString('utf8');
-  const hostText = (await downloadAsset(rel.assets['host.json'], 'host.json')).toString('utf8');
-
-  validateChecksum(bundle, shaText);
-  const host = parseManifest(hostText);
-  validateManifest(host, {
-    appId: app.id,
-    panelPort: PANEL_PORT,
-    nodeMajor: parseInt(process.versions.node, 10),
-    occupiedPorts: getApps().filter(function (a) { return a.current; }).map(function (a) {
-      return { port: a.current.port, appId: a.id, name: a.current.name };
-    })
-  });
-  const port = host.port;
-
-  const relDir = versionRelDir(app.id, rel.tag);
-  const dir = resolveDataPath(relDir);
-  writeVersion(dir, { 'bundle.js': bundle, 'host.json': hostText });
-
-  return {
-    version: rel.version,
-    tag: rel.tag,
-    prerelease: rel.prerelease,
-    name: typeof host.name === 'string' && host.name ? host.name : app.id,
-    commit: host.commit || null,
-    port: port,
-    dir: relDir, // relativ zu DATA_DIR: der Pfad der App auf dem iPad kann sich ändern
-    installedAt: new Date().toISOString()
-  };
-}
-
-// Nur die aktuelle und die vorherige Version behalten
-function cleanupVersions(app) {
-  const base = versionsDir(app.id);
-  const keep = [app.current, app.previous].filter(Boolean).map(function (i) { return resolveDataPath(i.dir); });
-  let entries = [];
-  try {
-    entries = listDirectories(base);
-  } catch (e) {
-    return;
-  }
-  entries.forEach(function (name) {
-    const full = path.join(base, name);
-    if (keep.indexOf(full) === -1) removeDirectory(full);
-  });
-}
-
-// ===================================================================== Apps ausführen
-
-// Wechselt auf eine andere installierte Version. Startet sie nicht, geht es zurück.
-async function switchTo(app, inst, what, fresh) {
-  const old = app.current;
-  const oldPrevious = app.previous;
-
-  await stopApp(app);
-  app.current = inst;
-  app.previous = old || null;
-  saveState();
-
-  if (app.wantRunning) {
-    try {
-      await startApp(app);
-    } catch (e) {
-      addLog(app.id, what + ' auf ' + inst.version + ' fehlgeschlagen: ' + errText(e));
-      if (!old) throw e;
-      app.current = old;
-      app.previous = oldPrevious || null;
-      if (fresh) {
-        // Nicht bei jeder Suche erneut versuchen
-        app.skipVersion = inst.version;
-        app.skipReason = 'startfehler';
-        removeDirectory(resolveDataPath(inst.dir));
-      }
-      saveState();
-      try {
-        await startApp(app);
-        addLog(app.id, 'Version ' + old.version + ' läuft weiter');
-      } catch (e2) {
-        addLog(app.id, 'Auch Version ' + old.version + ' startet nicht: ' + errText(e2));
-      }
-      throw new PanelError(500, 'Version ' + inst.version + ' startet nicht (' + errText(e) + '). Version ' + old.version + ' läuft weiter.');
-    }
-  }
-  cleanupVersions(app);
-  addLog(app.id, what + ': ' + (old ? old.version + ' → ' : '') + inst.version);
-}
-
 // ===================================================================== Aktionen
-
-async function checkApp(app) {
-  app.lastCheck = new Date().toISOString();
-  const rel = await latestRelease(app);
-  app.latest = rel;
-  saveState();
-  return rel;
-}
 
 function addApp(input) {
   const repo = parseRepo(input.repo);
@@ -241,49 +115,6 @@ function addApp(input) {
       return { app: app, message: 'Installiert, aber nicht gestartet: ' + errText(e) };
     }
   });
-}
-
-async function updateApp(app) {
-  const rel = await checkApp(app);
-  if (!rel) throw new PanelError(404, noReleaseText(app));
-  if (app.current && !isNewer(rel.version, app.current.version)) return 'Schon aktuell (' + app.current.version + ')';
-  await switchTo(app, await install(app, rel), 'Update', true);
-  app.skipVersion = null;
-  app.skipReason = null;
-  return 'Aktualisiert auf ' + app.current.version;
-}
-
-async function rollbackApp(app) {
-  if (!app.previous) throw new PanelError(409, 'Keine vorherige Version vorhanden');
-  const from = app.current;
-  await switchTo(app, app.previous, 'Zurück', false);
-  // Sonst würde das automatische Update gleich wieder die neuere Version holen
-  if (from) {
-    app.skipVersion = from.version;
-    app.skipReason = 'zurueck';
-  }
-  return 'Zurück auf ' + app.current.version;
-}
-
-async function autoCheck() {
-  for (const app of getApps()) {
-    await withApp(app.id, 'Sucht nach Updates …', async function (a) {
-      const rel = await checkApp(a);
-      if (!a.autoUpdate || !rel || !a.current) return;
-      if (!isNewer(rel.version, a.current.version) || rel.version === a.skipVersion) return;
-      addLog(a.id, 'Automatisches Update auf ' + rel.version);
-      try {
-        await switchTo(a, await install(a, rel), 'Automatisches Update', true);
-        a.error = null;
-      } catch (e) {
-        a.error = 'Automatisches Update: ' + errText(e);
-        addLog(a.id, a.error);
-      }
-      saveState();
-    }, 'checkError').catch(function (e) {
-      addLog(app.id, 'Suche nach Updates: ' + errText(e));
-    });
-  }
 }
 
 // ===================================================================== Oberfläche: API

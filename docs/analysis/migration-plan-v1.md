@@ -193,7 +193,7 @@ Frontend-Bereitstellung: fertiges HTML (inkl. eingebetteter CSS/JS) bei Quellens
 - [x] MIG-06 Runtime
 - [x] MIG-07 Actions
 - [x] MIG-08 Services
-- [ ] MIG-09 Versions
+- [x] MIG-09 Versions
 - [ ] MIG-10 Repositories
 - [ ] MIG-11 API
 - [ ] MIG-12 Frontend
