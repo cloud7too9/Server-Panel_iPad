@@ -197,7 +197,7 @@ Frontend-Bereitstellung: fertiges HTML (inkl. eingebetteter CSS/JS) bei Quellens
 - [x] MIG-10 Repositories
 - [x] MIG-11 API
 - [x] MIG-12 Frontend
-- [ ] MIG-13 Einstieg / Build / CI
+- [x] MIG-13 Einstieg / Build / CI
 - [ ] MIG-14 Verifikation
 
 ## Dokumentation und offene technische Punkte

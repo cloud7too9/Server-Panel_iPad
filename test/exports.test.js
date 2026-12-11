@@ -16,7 +16,7 @@ const path = require('path');
 
 const ENTRY = process.env.PANEL_ENTRY
   ? path.resolve(process.env.PANEL_ENTRY)
-  : path.join(__dirname, '..', 'panel.js');
+  : path.join(__dirname, '..', 'backend', 'main.js');
 
 const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'panel-export-')), 'daten');
 process.env.PANEL_DATA = dataDir;

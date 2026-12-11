@@ -1,4 +1,4 @@
-# Führt die Tests bei jedem Push und Pull Request aus,
+# Baut das Panel und führt die Tests bei jedem Push und Pull Request aus,
 # mit Node 18 wie in Node.js Lab auf dem iPad.
 
 name: Tests
@@ -15,4 +15,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 18
-      - run: node --test
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Eingecheckte dist/panel.js passt zu den Quellen
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            echo "dist/panel.js ist nicht aktuell: npm run build ausführen und das Ergebnis committen."
+            git status --short -- dist
+            exit 1
+          fi
+      - name: Tests der Quellen
+        run: npm test
+      - name: Tests der gebündelten Datei (allein in einem leeren Ordner)
+        run: npm run test:dist

@@ -1,5 +1,7 @@
-# Einstellungen, geladene Versionen und Daten der Apps
+# Einstellungen, geladene Versionen und Daten der Apps (auch neben dist/panel.js)
 panel-data/
+
+# dist/panel.js wird bewusst eingecheckt: Das ist die Datei für das iPad (siehe README)
 
 node_modules/
 .DS_Store

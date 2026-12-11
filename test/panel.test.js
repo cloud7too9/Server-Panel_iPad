@@ -1,9 +1,12 @@
 'use strict';
 /*
- * Tests für panel.js:  node --test
+ * Tests für das Panel:  npm test (Quellen)  ·  npm run test:dist (gebündelte Datei)
  *
  * Startet das echte Panel als eigenen Prozess. GitHub wird durch einen kleinen
  * nachgebauten Server ersetzt (GITHUB_API), der Releases mit Test-Apps ausliefert.
+ *
+ * PANEL_ENTRY wählt den Einstieg: ohne Angabe backend/main.js (Quellen),
+ * bei test:dist eine Kopie von dist/panel.js in einem leeren temporären Ordner.
  */
 
 const test = require('node:test');
@@ -16,7 +19,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const PANEL_JS = path.join(__dirname, '..', 'panel.js');
+const PANEL_JS = process.env.PANEL_ENTRY
+  ? path.resolve(process.env.PANEL_ENTRY)
+  : path.join(__dirname, '..', 'backend', 'main.js');
 
 // ---------------------------------------------------------------- Hilfen
 

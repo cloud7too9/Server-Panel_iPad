@@ -3,9 +3,11 @@
  * Server-Panel für das iPad
  *
  * Bindet GitHub-Repos über eine Oberfläche an, lädt deren Releases, startet die Apps
- * und hält sie aktuell. Eine Datei, keine Abhängigkeiten, Ziel: Node 18 (Node.js Lab).
+ * und hält sie aktuell. Ausgeliefert als eine Datei ohne Abhängigkeiten (dist/panel.js,
+ * erzeugt mit `npm run build`), Ziel: Node 18 (Node.js Lab).
  *
- * Start:  node panel.js   →  http://localhost:3000/
+ * Start:  node panel.js            (ausgelieferte Datei)  →  http://localhost:3000/
+ *         npm start                (Quellen, dieser Einstieg)
  *
  * Ein App-Repo braucht GitHub-Releases mit diesen Dateien:
  *   bundle.js          die App in einer Datei (nur eingebaute Node-Module)
@@ -24,25 +26,22 @@
 
 const http = require('http');
 
-// ===================================================================== Einstellungen
-
-// Übergang während der Migration (MIG-01 bis MIG-12): ausgelagerte Teile kommen aus backend/ und shared/
 const {
   PANEL, PANEL_PORT, PANEL_BIND, DATA_DIR, CHECK_MINUTES
-} = require('./backend/config');
-const { errText } = require('./backend/utils/errors');
-const { addLog, panelLog } = require('./backend/infrastructure/logging/logger');
-const { lanAddresses } = require('./backend/infrastructure/network/addresses');
-const { loadState, getApps } = require('./backend/infrastructure/storage/state');
-const { startApp } = require('./backend/modules/services/lifecycle');
-const { withApp } = require('./backend/core/actions/execute');
-const { isNewer } = require('./backend/modules/versions/compare');
-const { autoCheck } = require('./backend/modules/versions/scheduler');
-const { parseRepo, repoId } = require('./backend/modules/repositories/identity');
-const { hostAllowed } = require('./backend/api/security');
-const { createPanelRouter } = require('./backend/api/router');
-const { createPanelHandler } = require('./backend/api/handler');
-const { frontendHtml } = require('./backend/start-context');
+} = require('./config');
+const { errText } = require('./utils/errors');
+const { addLog, panelLog } = require('./infrastructure/logging/logger');
+const { lanAddresses } = require('./infrastructure/network/addresses');
+const { loadState, getApps } = require('./infrastructure/storage/state');
+const { startApp } = require('./modules/services/lifecycle');
+const { withApp } = require('./core/actions/execute');
+const { isNewer } = require('./modules/versions/compare');
+const { autoCheck } = require('./modules/versions/scheduler');
+const { parseRepo, repoId } = require('./modules/repositories/identity');
+const { hostAllowed } = require('./api/security');
+const { createPanelRouter } = require('./api/router');
+const { createPanelHandler } = require('./api/handler');
+const { frontendHtml } = require('./start-context');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;

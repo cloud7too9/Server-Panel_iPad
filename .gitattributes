@@ -1,0 +1,2 @@
+# Erzeugt mit npm run build, nicht von Hand bearbeiten
+dist/panel.js linguist-generated=true

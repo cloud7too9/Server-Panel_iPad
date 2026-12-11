@@ -287,3 +287,36 @@ Neu geprüft: Test-HTML einsetzbar, Felder von `/api/panel`, `/api/apps`, Protok
 **Abweichung:** Der Start aus den Quellen (`node panel.js`, später `npm start`) braucht jetzt die Entwicklungsabhängigkeit esbuild (`npm install`), weil das Frontend beim Start gebündelt wird. Für die Auslieferung (`dist/panel.js`, MIG-13) gilt das nicht; dort ist das HTML fest eingebettet.
 
 **Offene Punkte:** Prüfung im Browser von Node.js Lab auf dem iPad bleibt Teil der manuellen Abnahme (AK-09). **Nächster Schritt:** MIG-13.
+
+## MIG-13 – Einstieg, Build, Projektdateien (11.12.2026)
+
+**Neue Dateien:** `backend/main.js` (neuer Einstieg), `scripts/build.js` (Build), `scripts/run-dist-tests.js` (isolierter Test der Auslieferung), `dist/panel.js` (erzeugt), `.gitattributes`.
+
+**Entfernt:** Root-`panel.js` (AE-07). Ihr Inhalt war zuletzt nur noch der Übergangseinstieg; er steht jetzt unverändert in `backend/main.js` (nur relative Pfade angepasst, Kopfkommentar um Start der Quellen ergänzt).
+
+**Geändert:** `package.json` (`main` und `start` auf `backend/main.js`, neu `build` und `test:dist`), `test/panel.test.js` und `test/exports.test.js` (Einstieg über `PANEL_ENTRY`, Standard `backend/main.js`; keine Assertion geändert), `.github/workflows/test.yml`, `.gitignore` (nur Kommentare), `README.md`.
+
+**Verhalten:** unverändert. Startreihenfolge wie bisher: Host-Flag beim Laden des Einstiegs (auch mit `__PANEL_NO_START__`), `loadState`, Fehlerbehandlung, Server erzeugen und `listen` anstoßen (ohne auf den Callback zu warten), gewünschte Apps über `withApp` starten, nach `Promise.all` `autoCheck` und Intervall bei `CHECK_MINUTES > 0`. Die vier Exporte und der Test-Guard sind gleich.
+
+**Build (`npm run build`):** esbuild bündelt ab `backend/main.js` (`platform: node`, `format: cjs`, `target: node18`, `charset: utf8`, nicht minimiert, Kopfkommentar mit Hinweis „nicht von Hand bearbeiten“). Ein Plugin ersetzt `backend/start-context.js` durch eine Fassung mit `baseDir: __dirname` (Ordner der ausgelieferten Datei) und dem fertigen HTML als String; `scripts/frontend.js` und esbuild gelangen dadurch nicht ins Bundle. Der Build bricht ab, wenn andere Dateien als `backend/` und `shared/` im Bundle landen würden. `require(file)`, `require.resolve` und `require.cache` im Modul-Lader bleiben der native `require` der Datei; `"use strict"` bleibt erhalten (Datei und jedes Modul). Ergebnis: eine Datei, ca. 69 KB, 38 Quelldateien, nur eingebaute Node-Module.
+
+**Auslieferung (Entscheidung):** `dist/panel.js` wird eingecheckt. Gründe: Auf dem iPad wird wie bisher eine einzelne Datei aus dem Repo geholt, ohne Build-Werkzeug; die GitHub-Releases dieses Repos gehören zur Beispiel-App Aufgabenliste (das Panel lädt sie beim Anbinden von `cloud7too9/Server-Panel_iPad`) und kommen für das Panel nicht in Frage; CI-Artefakte laufen ab und brauchen eine Anmeldung. Gegen veraltete Dateien: Die CI baut neu und bricht ab, wenn sich `dist/` dadurch ändert. `.gitattributes` markiert die Datei als erzeugt (`linguist-generated`). Betriebsdaten bleiben ignoriert; `panel-data/` gilt auch neben `dist/panel.js`.
+
+**Datenpfade:** keine Migration nötig. Ausgelieferte Datei: `panel-data/` neben `panel.js` wie bisher; Quellen: `panel-data/` im Projektordner wie bisher beim Start der Root-`panel.js`. Wer die alte `panel.js` durch die neue ersetzt, behält seine Daten.
+
+**Tests und Prüfungen:**
+
+| Befehl / Prüfung | Ergebnis |
+|---|---|
+| `npm test` bzw. `node --test` (Node 22) | 84/84 bestanden |
+| `node18 --test` | 84/84 bestanden |
+| `npm run test:dist` (Node 22): Build, Kopie von `dist/panel.js` allein in leerem temporärem Ordner, `test/panel.test.js` und `test/exports.test.js` gegen diese Kopie | 20/20 bestanden |
+| dasselbe mit Node 18 (`node18 scripts/build.js && node18 scripts/run-dist-tests.js`) | 20/20 bestanden |
+| `GET /` der Bundle-Kopie (Arbeitsverzeichnis `/`) gegen `buildFrontendHtml()` der Quellen | byte-gleich (19.415 Bytes) |
+| Build zweimal hintereinander | gleicher SHA-256 |
+| Build in einer Kopie der Quellen in anderem Ordner nach `npm ci`, mit Node 18 | gleicher SHA-256 wie im Repo |
+| `npm start` (Quellen, temporärer Datenordner) | startet, `GET /` 200 |
+
+**Abweichungen:** keine fachlichen. Hinweis: Der Start aus den Quellen braucht `npm install` (esbuild, siehe MIG-12); die ausgelieferte Datei braucht nichts.
+
+**Offene Punkte:** CI auf GitHub läuft erst nach einem Push; lokal sind die Schritte nachgestellt (siehe MIG-14). **Nächster Schritt:** MIG-14.
