@@ -3,12 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "description": "Server-Panel für das iPad: bindet GitHub-Repos an, lädt ihre Releases und hält die Apps aktuell",
-  "main": "panel.js",
+  "main": "backend/main.js",
   "scripts": {
-    "start": "node panel.js",
-    "test": "node --test"
+    "start": "node backend/main.js",
+    "build": "node scripts/build.js",
+    "test": "node --test",
+    "test:dist": "npm run build && node scripts/run-dist-tests.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

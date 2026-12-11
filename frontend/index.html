@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server-Panel</title>
+<link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Server-Panel</h1>
+      <div id="panel-info" class="sub"></div>
+    </div>
+    <span id="conn" class="pill"><span class="dot"></span><span id="conn-text">Verbinde …</span></span>
+  </header>
+
+  <section class="card">
+    <h2>Repo anbinden</h2>
+    <form id="add-form">
+      <input id="add-repo" type="text" placeholder="besitzer/repo oder GitHub-Link" autocomplete="off"
+             autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="row">
+        <label>Kanal
+          <select id="add-channel">
+            <option value="stabil">Stabil</option>
+            <option value="vorab">Vorabversion</option>
+          </select>
+        </label>
+        <label><input id="add-auto" type="checkbox" checked> Automatisch aktualisieren</label>
+        <button id="add-btn" class="primary" type="submit">Anbinden</button>
+      </div>
+      <p class="hint">Das Repo muss öffentlich sein und Releases mit bundle.js, bundle.js.sha256 und host.json haben,
+        wie die <a href="https://github.com/cloud7too9/Server-Panel_iPad/tree/aufgabenliste" target="_blank" rel="noopener">Aufgabenliste</a>.</p>
+    </form>
+  </section>
+
+  <section id="empty" class="card empty" hidden>Noch keine Repos angebunden.</section>
+  <div id="apps"></div>
+
+  <section class="card">
+    <details id="panel-log">
+      <summary>Panel-Protokoll</summary>
+      <pre id="panel-log-text"></pre>
+    </details>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
