@@ -224,3 +224,24 @@ Neu geprüft (zusätzlich zu den Verhaltenstests für Update, Vorabversion, kapu
 **Bestätigtes Ist-Verhalten (keine Änderung):** R-03 – bei gestoppter App wird eine Version, die nicht startet, ohne Startversuch übernommen. R-15 – starten alte und neue Version nicht, meldet der Fehlertext trotzdem „Version … läuft weiter“, das Protokoll enthält „Auch Version … startet nicht“. Beides ist durch Tests festgehalten, damit es nicht unbemerkt geändert wird.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-10.
+
+## MIG-10 – Repository-Verwaltung (11.12.2026)
+
+**Neue Dateien:** `backend/modules/repositories/identity.js` (parseRepo, repoId), `backend/modules/repositories/repository-service.js` (addApp, configureApp, removeApp). Test: `test/unit/repositories.test.js`.
+
+**Geändert:** `panel.js` delegiert PATCH an `configureApp` und DELETE an `removeApp`; `parseRepo`/`repoId` kommen für die Exporte aus `identity.js`.
+
+**Verhalten:** unverändert. addApp prüft doppelte IDs vor und in der Warteschlange, wirft bei ungültiger Adresse weiterhin synchron, lässt die App bei Startfehler installiert (`wantRunning=false`, `error`, gespeichert). configureApp läuft wie bisher ohne Sperre (R-06), validiert den Kanal vor jeder Änderung, setzt bei Kanalwechsel `latest`/`skip` zurück und wertet nur `autoUpdate === true` als an. removeApp nutzt withApp genau einmal und löscht nur den Ordner der betroffenen App (Versionen und Daten), wie bisher.
+
+**Abweichung:** `configureApp(id)` meldet für eine unbekannte ID 404 „App nicht gefunden“. Über die API ist das nicht erreichbar (der Router prüft vorher mit demselben Text); die Prüfung ist nötig, weil die Funktion jetzt eine ID statt der App bekommt.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 76/76 bestanden |
+| `node18 --test` | 76/76 bestanden |
+
+Neu geprüft: Voreinstellungen beim Anbinden (Kanal, Auto-Update, Meldung), Startfehler beim Anbinden, gleichzeitiges Anbinden desselben Repos (zweites 409 aus der Warteschlange), synchroner Fehler bei ungültiger Adresse, Kanalwechsel mit Zurücksetzen, gleicher Kanal ohne Zurücksetzen, strenges `autoUpdate`, ungültiger Kanal ohne Teiländerung, Speichern und Protokoll, Entfernen ohne fremde App-Daten anzufassen, zweites Entfernen 404.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-11.

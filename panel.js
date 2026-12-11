@@ -32,90 +32,21 @@ const {
   PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES
 } = require('./backend/config');
 const { PanelError, errText } = require('./backend/utils/errors');
-const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
-const { removeDirectory } = require('./backend/infrastructure/filesystem/versions');
+const { addLog, panelLog, getLogs } = require('./backend/infrastructure/logging/logger');
 const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
 const { lanAddresses } = require('./backend/infrastructure/network/addresses');
-const { loadState, saveState, getApps, findApp, registerApp, unregisterApp } = require('./backend/infrastructure/storage/state');
-const { latestRelease } = require('./backend/infrastructure/git/releases');
+const { loadState, getApps, findApp } = require('./backend/infrastructure/storage/state');
 const { startApp, stopApp, restartApp, isRunning } = require('./backend/modules/services/lifecycle');
-const { exclusive, getBusy } = require('./backend/core/actions/queue');
+const { getBusy } = require('./backend/core/actions/queue');
 const { withApp } = require('./backend/core/actions/execute');
 const { isNewer } = require('./backend/modules/versions/compare');
-const { install } = require('./backend/modules/versions/installer');
 const { checkApp, updateApp, rollbackApp, noReleaseText } = require('./backend/modules/versions/updater');
 const { autoCheck } = require('./backend/modules/versions/scheduler');
-const { appDir } = require('./backend/infrastructure/storage/paths');
+const { parseRepo, repoId } = require('./backend/modules/repositories/identity');
+const { addApp, configureApp, removeApp } = require('./backend/modules/repositories/repository-service');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
-
-// ===================================================================== Repo-Adresse
-
-// "owner/repo", "github.com/owner/repo" oder "https://github.com/owner/repo(.git)(/…)"
-function parseRepo(input) {
-  let s = String(input || '').trim();
-  s = s.replace(/^https?:\/\//i, '').replace(/^(www\.)?github\.com\//i, '');
-  const parts = s.split(/[/?#]/).filter(Boolean);
-  if (parts.length < 2) throw new PanelError(400, 'Bitte das Repo als besitzer/repo oder als GitHub-Link angeben');
-  const owner = parts[0];
-  const name = parts[1].replace(/\.git$/i, '');
-  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) {
-    throw new PanelError(400, 'Ungültiger Repo-Name: ' + owner + '/' + name);
-  }
-  return owner + '/' + name;
-}
-
-function repoId(repo) {
-  return repo.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-// ===================================================================== Aktionen
-
-function addApp(input) {
-  const repo = parseRepo(input.repo);
-  const id = repoId(repo);
-  if (findApp(id)) return Promise.reject(new PanelError(409, repo + ' ist schon angebunden'));
-
-  return exclusive(id, 'Wird angebunden …', async function () {
-    if (findApp(id)) throw new PanelError(409, repo + ' ist schon angebunden');
-    const app = {
-      id: id,
-      repo: repo,
-      channel: input.channel === 'vorab' ? 'vorab' : 'stabil',
-      autoUpdate: input.autoUpdate !== false,
-      wantRunning: true,
-      current: null,
-      previous: null,
-      latest: null,
-      lastCheck: null,
-      skipVersion: null,
-      skipReason: null,
-      error: null,
-      checkError: null,
-      addedAt: new Date().toISOString()
-    };
-    const rel = await latestRelease(app);
-    if (!rel) throw new PanelError(404, noReleaseText(app));
-    app.current = await install(app, rel);
-    app.latest = rel;
-    app.lastCheck = new Date().toISOString();
-    registerApp(app);
-    saveState();
-    addLog(id, 'Angebunden: ' + repo + ' (Kanal ' + (app.channel === 'vorab' ? 'Vorabversion' : 'Stabil') + ')');
-
-    try {
-      await startApp(app);
-      return { app: app, message: app.current.name + ' ' + app.current.version + ' läuft auf Port ' + app.current.port };
-    } catch (e) {
-      app.wantRunning = false;
-      app.error = errText(e);
-      saveState();
-      addLog(id, errText(e));
-      return { app: app, message: 'Installiert, aber nicht gestartet: ' + errText(e) };
-    }
-  });
-}
 
 // ===================================================================== Oberfläche: API
 
@@ -217,33 +148,11 @@ async function panelRoute(method, p, headers, rawBody) {
 
   if (!action) {
     if (method === 'PATCH') {
-      const app = findApp(id);
-      if (body.channel !== undefined) {
-        if (body.channel !== 'stabil' && body.channel !== 'vorab') throw new PanelError(400, 'Kanal muss stabil oder vorab sein');
-        if (body.channel !== app.channel) {
-          app.channel = body.channel;
-          app.latest = null;
-          app.skipVersion = null;
-          app.skipReason = null;
-          addLog(id, 'Kanal: ' + (app.channel === 'vorab' ? 'Vorabversion' : 'Stabil'));
-        }
-      }
-      if (body.autoUpdate !== undefined) {
-        app.autoUpdate = body.autoUpdate === true;
-        addLog(id, 'Automatisch aktualisieren: ' + (app.autoUpdate ? 'an' : 'aus'));
-      }
-      saveState();
+      const app = configureApp(id, body);
       return json(200, { app: view(app), message: 'Gespeichert' });
     }
     if (method === 'DELETE') {
-      await withApp(id, 'Wird entfernt …', async function (app) {
-        await stopApp(app);
-        unregisterApp(app.id);
-        saveState();
-        removeDirectory(appDir(id));
-        clearLogs(id);
-        panelLog('Entfernt: ' + app.repo);
-      });
+      await removeApp(id);
       return json(200, { message: 'Entfernt' });
     }
     throw new PanelError(405, 'Methode nicht erlaubt');
