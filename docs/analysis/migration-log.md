@@ -266,3 +266,24 @@ Neu geprüft: Test-HTML einsetzbar, Felder von `/api/panel`, `/api/apps`, Protok
 **Beobachtung:** Fehlertexte, die Node beim Laden einer fehlenden `bundle.js` erzeugt, enthalten die „Require stack“-Liste. Sie nennt bei den Quellen die beteiligten Moduldateien, im Bundle nur `panel.js` (vorher ebenfalls nur `panel.js`). Der von Panel-Code erzeugte Text ist gleich.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-12.
+
+## MIG-12 – Frontend (11.12.2026)
+
+**Neue Dateien:** `frontend/index.html`, `frontend/styles/main.css`, `frontend/main.js` (Controller), `frontend/scripts/{api,state,dom,format,polling,actions}.js`, `frontend/components/{connection,toast,logs,app-card}.js`, `scripts/frontend.js` (`buildFrontendHtml`). `package-lock.json` (neu, für die Entwicklungsabhängigkeit).
+
+**Geändert:** `panel.js` enthält keine FRONTEND-Konstante mehr; `main` übergibt `frontendHtml()` aus `backend/start-context.js` an `createPanelRouter`. `start-context.js` liefert bei Quellen das HTML über `scripts/frontend.js`. `package.json`: `esbuild` 0.28.2 als exakt festgelegte devDependency.
+
+**Verhalten:** unverändert. `index.html` ist das bisherige HTML, in dem der `<style>`- und der `<script>`-Block durch Verweise auf `styles/main.css` und `main.js` ersetzt sind. `scripts/frontend.js` setzt daraus wieder eine einzige HTML-Seite zusammen: CSS unverändert (nur wieder eingerückt), Browser-JS mit esbuild zu einem Skript gebündelt (`format: iife`, `target: es2017`, `charset: utf8`, ohne Lizenzkommentare). Es bleibt ein einzelnes inline eingebettetes Skript ohne Browser-`require` und ohne ES-Module im Browser. Der Build bricht ab, wenn CSS `</style` oder das Skript `</script` bzw. `<!--` enthält. Aufteilung wie im Plan: `renderApp(app, {pending, lan, logOpen, onAction, onConfigure, onLogToggle})` importiert weder Aktionen noch Abfrage; `createPolling({render})` und `createActions({render, refresh})` sind Fabriken, `main.js` verdrahtet sie, registriert Formular-Submit und Panel-Protokoll-Umschalter und startet wie bisher mit `loadPanel()` und `refresh()`. Zeitlimits, Abfrageintervalle, Beschriftungen und Fehlertexte wörtlich übernommen. Importgraph der Browser-Module ist zyklenfrei (geprüft).
+
+**Prüfungen:**
+
+| Befehl / Prüfung | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 84/84 bestanden |
+| `node18 --test` | 84/84 bestanden |
+| Vergleich des erzeugten HTML mit FRONTEND des Referenzstands | Kopf, IDs und CSS byte-gleich; Unterschied nur im Skriptinhalt (esbuild-Ausgabe statt Originalskript) und ein abschließender Zeilenumbruch |
+| UI-Vergleich im Browser (Chromium über Playwright, Hilfsskript außerhalb des Repos, nachgebautes GitHub, temporäre Datenordner): 14 Schritte mit Referenz-`panel.js` und neuem Stand – Anbinden mit Fehler, Anbinden, Suchen, Aktualisieren, App-Protokoll, Kanalwechsel, fehlschlagendes Update, Auto-Update aus, Stoppen, Zurück (mit Bestätigungsdialog), Starten, Panel-Protokoll, Verbindungsabbruch | DOM von `<main>` und Toast nach jedem Schritt identisch (Uhrzeiten normalisiert); keine JavaScript-Fehler; Browser-Meldungen in beiden Fällen gleich (erwartete 404/500/Verbindungsfehler der Abfragen) |
+
+**Abweichung:** Der Start aus den Quellen (`node panel.js`, später `npm start`) braucht jetzt die Entwicklungsabhängigkeit esbuild (`npm install`), weil das Frontend beim Start gebündelt wird. Für die Auslieferung (`dist/panel.js`, MIG-13) gilt das nicht; dort ist das HTML fest eingebettet.
+
+**Offene Punkte:** Prüfung im Browser von Node.js Lab auf dem iPad bleibt Teil der manuellen Abnahme (AK-09). **Nächster Schritt:** MIG-13.
