@@ -185,7 +185,7 @@ Frontend-Bereitstellung: fertiges HTML (inkl. eingebetteter CSS/JS) bei Quellens
 
 ## Checkliste (initial, keine Umsetzung durchgeführt)
 - [x] MIG-00 Ausgangszustand
-- [ ] MIG-01 Config / Shared / Utils
+- [x] MIG-01 Config / Shared / Utils
 - [ ] MIG-02 Infrastruktur
 - [ ] MIG-03 Persistenz
 - [ ] MIG-04 GitHub

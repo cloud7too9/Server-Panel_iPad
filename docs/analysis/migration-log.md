@@ -45,3 +45,24 @@ Die 15 Tests sind ein Testlauf `Server-Panel` mit 14 Teiltests in `test/panel.te
 **Blocker:** keine.
 
 **Nächster Schritt:** MIG-01.
+
+## MIG-01 – Konfiguration und gemeinsame Grundlagen (11.12.2026)
+
+**Neue Dateien:** `backend/config.js`, `backend/start-context.js`, `backend/utils/errors.js` (PanelError, errText), `backend/utils/time.js` (clock), `backend/utils/timeout.js` (withTimeout), `shared/contracts/constants.js` (REQUIRED_ASSETS), `shared/contracts/types.js` (JSDoc aller gemeinsamen Typen aus `module-interfaces-v1.md`, keine Laufzeitexporte). Tests: `test/unit/config.test.js`, `test/unit/utils.test.js`.
+
+**Geändert:** `panel.js` holt Konfiguration, Konstante und die drei Hilfsfunktionen per `require` aus den neuen Dateien (Übergang). `global.__IPAD_HOST__` bleibt im Einstieg.
+
+**Verhalten:** unverändert. Code der Funktionen wörtlich übernommen. Einzige inhaltliche Umstellung: Der Standard-Datenordner leitet sich nicht mehr aus `__dirname` von `panel.js` ab, sondern aus `baseDir` in `backend/start-context.js` (Projektordner). Für den Start aus dem Repo ist das derselbe Ordner wie bisher. Das Bundle ersetzt diese Datei (MIG-13), damit dort der Ordner der Bundle-Datei gilt (MR-02).
+
+**Abweichung:** `start-context.js` ist eine technisch notwendige neue Datei (N), die der Plan nicht namentlich nennt. Sie ist der im Plan vorgesehene Build-Adapter und bekommt in MIG-12/13 zusätzlich die Bereitstellung des HTML.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 28/28 bestanden |
+| `node18 --test` | 28/28 bestanden |
+
+Neue Tests prüfen Standardwerte, alle Umgebungsvariablen, den Datenordner bei Start aus anderem Arbeitsverzeichnis, relativen `PANEL_DATA` (gilt wie bisher ab Arbeitsverzeichnis), PanelError/errText, clock und withTimeout.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-02.
