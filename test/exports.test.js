@@ -18,8 +18,10 @@ const ENTRY = process.env.PANEL_ENTRY
   ? path.resolve(process.env.PANEL_ENTRY)
   : path.join(__dirname, '..', 'backend', 'main.js');
 
-const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'panel-export-')), 'daten');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-export-'));
+const dataDir = path.join(tmp, 'daten');
 process.env.PANEL_DATA = dataDir;
+test.after(function () { fs.rmSync(tmp, { recursive: true, force: true }); });
 process.env.PANEL_HOSTS = ' Mein-iPad.example , ';
 global.__PANEL_NO_START__ = true;
 const panel = require(ENTRY);

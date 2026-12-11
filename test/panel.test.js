@@ -83,7 +83,8 @@ async function waitFor(fn, what, ms) {
   throw new Error('Gewartet auf: ' + what + ' (zuletzt: ' + (last && last.message || JSON.stringify(last)) + ')');
 }
 
-// Kleine App nach dem Vertrag: zählt Aufrufe in einer Datei im dataDir
+// Kleine App nach dem Vertrag: zählt Aufrufe in einer Datei im dataDir.
+// opts.countInits: Antwort enthält zusätzlich, wie oft init() in dieser Modulinstanz lief
 function appSource(version, opts) {
   opts = opts || {};
   return [
@@ -92,11 +93,13 @@ function appSource(version, opts) {
     "const path = require('path');",
     'let dir = null;',
     'let timer = null;',
+    'let inits = 0;',
     'module.exports = {',
     "  name: 'demo',",
     '  version: ' + JSON.stringify(version) + ',',
     '  init: async function (ctx) {',
     opts.failInit ? "    throw new Error('init kaputt');" : '',
+    '    inits++;',
     '    dir = ctx.dataDir;',
     "    ctx.log('demo ' + " + JSON.stringify(version) + " + ' gestartet');",
     '    timer = setInterval(function () {}, 1000);',
@@ -106,7 +109,8 @@ function appSource(version, opts) {
     "    const n = (fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0) + 1;",
     '    fs.writeFileSync(f, String(n));',
     "    return { status: 200, headers: { 'Content-Type': 'application/json' },",
-    '      body: JSON.stringify({ version: ' + JSON.stringify(version) + ', count: n, path: req.path, body: req.body.toString() }) };',
+    '      body: JSON.stringify({ version: ' + JSON.stringify(version) + ', count: n, path: req.path, body: req.body.toString()' +
+      (opts.countInits ? ', inits: inits' : '') + ' }) };',
     '  },',
     '  stop: async function () { clearInterval(timer); }',
     '};'
@@ -190,11 +194,17 @@ function createFakeGithub() {
 
 // ---------------------------------------------------------------- Panel als Prozess
 
-function createPanel(env) {
+// opts: { entry, cwd } – andere Einstiegsdatei bzw. anderes Arbeitsverzeichnis;
+// env-Werte undefined werden entfernt
+function createPanel(env, opts) {
+  opts = opts || {};
   const panel = { proc: null, output: '' };
   panel.start = async function () {
-    panel.proc = spawn(process.execPath, [PANEL_JS], {
-      env: Object.assign({}, process.env, env),
+    const procEnv = Object.assign({}, process.env, env);
+    Object.keys(procEnv).forEach(function (k) { if (procEnv[k] === undefined) delete procEnv[k]; });
+    panel.proc = spawn(process.execPath, [opts.entry || PANEL_JS], {
+      env: procEnv,
+      cwd: opts.cwd,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     panel.proc.stdout.on('data', function (d) { panel.output += d; });
@@ -205,7 +215,8 @@ function createPanel(env) {
   };
   panel.stop = function () {
     return new Promise(function (resolve) {
-      if (!panel.proc || panel.proc.exitCode !== null) return resolve();
+      // Auch per Signal beendet (exitCode bleibt dann null) gilt als gestoppt
+      if (!panel.proc || panel.proc.exitCode !== null || panel.proc.signalCode !== null) return resolve();
       panel.proc.once('exit', function () { resolve(); });
       panel.proc.kill();
     });
@@ -444,5 +455,93 @@ test('Server-Panel', async function (t) {
     assert.strictEqual((await panel.api('GET', '/api/apps')).json.apps.length, 0);
     assert.ok(!fs.existsSync(path.join(dataDir, 'apps', id)));
     await assert.rejects(request('GET', appUrl + '/'));
+  });
+});
+
+// Ergänzt in MIG-14: native Modul-Ladung und Datenordner, für Quellen und ausgelieferte Datei
+test('App-Datei laden und Datenordner', async function (t) {
+  const gh = createFakeGithub();
+  await gh.start();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-pfade-'));
+  const id = 'owner-demo';
+  const running = [];
+
+  t.after(async function () {
+    for (const p of running) await p.stop();
+    await gh.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  async function startPanel(env, opts) {
+    const panel = createPanel(Object.assign({
+      PANEL_PORT: String(await freePort()),
+      GITHUB_API: gh.api,
+      PANEL_CHECK_MINUTES: '0'
+    }, env), opts);
+    running.push(panel);
+    await panel.start();
+    return panel;
+  }
+
+  await t.test('lädt bundle.js bei jedem Start neu: Neustart, Stopp/Start, Update, Zurück', async function () {
+    const appPort = await freePort();
+    const appUrl = 'http://127.0.0.1:' + appPort;
+    gh.publish('owner/demo', '1.0.0', { port: appPort, countInits: true });
+    const panel = await startPanel({ PANEL_DATA: path.join(tmp, 'laden') });
+    let r = await panel.api('POST', '/api/apps', { repo: 'owner/demo' });
+    assert.strictEqual(r.status, 201, r.text);
+    assert.strictEqual((await request('GET', appUrl + '/')).json.inits, 1);
+
+    // Bliebe das Modul im require-Cache, liefe init() ein zweites Mal in derselben Instanz
+    r = await panel.api('POST', '/api/apps/' + id + '/restart');
+    assert.strictEqual(r.status, 200, r.text);
+    assert.strictEqual((await request('GET', appUrl + '/')).json.inits, 1, 'Neustart lädt die Datei neu');
+
+    await panel.api('POST', '/api/apps/' + id + '/stop');
+    r = await panel.api('POST', '/api/apps/' + id + '/start');
+    assert.strictEqual(r.json.app.running, true);
+    assert.strictEqual((await request('GET', appUrl + '/')).json.inits, 1, 'Start nach Stopp lädt die Datei neu');
+
+    gh.publish('owner/demo', '1.1.0', { port: appPort, countInits: true });
+    r = await panel.api('POST', '/api/apps/' + id + '/update');
+    assert.strictEqual(r.status, 200, r.text);
+    let a = (await request('GET', appUrl + '/')).json;
+    assert.deepStrictEqual([a.version, a.inits], ['1.1.0', 1]);
+
+    r = await panel.api('POST', '/api/apps/' + id + '/rollback');
+    assert.strictEqual(r.status, 200, r.text);
+    a = (await request('GET', appUrl + '/')).json;
+    assert.deepStrictEqual([a.version, a.inits], ['1.0.0', 1], 'die früher geladene Version kommt frisch aus der Datei');
+    await panel.stop();
+  });
+
+  await t.test('relativer PANEL_DATA gilt ab dem Arbeitsverzeichnis', async function () {
+    const cwd = fs.mkdtempSync(path.join(tmp, 'arbeit-'));
+    gh.publish('owner/demo', '1.2.0', { port: await freePort() });
+    const panel = await startPanel({ PANEL_DATA: 'rel-daten' }, { cwd: cwd });
+    const r = await panel.api('POST', '/api/apps', { repo: 'owner/demo' });
+    assert.strictEqual(r.status, 201, r.text);
+    assert.ok(fs.existsSync(path.join(cwd, 'rel-daten', 'state.json')));
+    assert.ok(fs.existsSync(path.join(cwd, 'rel-daten', 'apps', id, 'data')));
+    assert.ok(fs.existsSync(path.join(cwd, 'rel-daten', 'apps', id, 'versions', 'v1.2.0', 'bundle.js')));
+    await panel.stop();
+  });
+
+  // Bei den Quellen ist der Standard der Projektordner; den fassen Tests nicht an
+  await t.test('ohne PANEL_DATA: panel-data neben der ausgelieferten Datei, unabhängig vom Arbeitsverzeichnis', {
+    skip: process.env.PANEL_ENTRY ? false : 'nur mit PANEL_ENTRY (ausgelieferte Datei)'
+  }, async function () {
+    const home = fs.mkdtempSync(path.join(tmp, 'ipad-'));
+    const cwd = fs.mkdtempSync(path.join(tmp, 'arbeit-'));
+    const entry = path.join(home, 'panel.js');
+    fs.copyFileSync(PANEL_JS, entry);
+    gh.publish('owner/demo', '1.3.0', { port: await freePort() });
+    const panel = await startPanel({ PANEL_DATA: undefined }, { entry: entry, cwd: cwd });
+    const r = await panel.api('POST', '/api/apps', { repo: 'owner/demo' });
+    assert.strictEqual(r.status, 201, r.text);
+    assert.ok(fs.existsSync(path.join(home, 'panel-data', 'state.json')));
+    assert.ok(fs.existsSync(path.join(home, 'panel-data', 'apps', id, 'data')));
+    assert.ok(!fs.existsSync(path.join(cwd, 'panel-data')), 'nichts im Arbeitsverzeichnis');
+    await panel.stop();
   });
 });

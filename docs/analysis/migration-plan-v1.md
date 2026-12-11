@@ -198,7 +198,7 @@ Frontend-Bereitstellung: fertiges HTML (inkl. eingebetteter CSS/JS) bei Quellens
 - [x] MIG-11 API
 - [x] MIG-12 Frontend
 - [x] MIG-13 Einstieg / Build / CI
-- [ ] MIG-14 Verifikation
+- [ ] MIG-14 Verifikation (automatische Prüfungen erledigt; praktischer iPad-Test AK-09 offen)
 
 ## Dokumentation und offene technische Punkte
 Pro MIG-Abschnitt kurzer Eintrag in `migration-log.md` (Datum, MIG-ID, Änderungen, Testergebnis, Abweichungen, offene Punkte, nächster Schritt). Dokumente bei bestätigten Änderungen aktualisieren; keine rückwirkende Änderung von AE ohne Nutzerentscheidung. Noch offen: konkrete Build-Technologie, exakte Betriebsstruktur und Datenbasis, iPad-Verifikation. Weitere Anforderungen, neue Verträge und bekannte Risiken sind nicht Teil dieses Auftrags. Dieser Plan ist statisch ausgearbeitet, keine Tests oder Repository-Änderungen wurden durchgeführt.

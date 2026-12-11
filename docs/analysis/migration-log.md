@@ -320,3 +320,71 @@ Neu geprüft: Test-HTML einsetzbar, Felder von `/api/panel`, `/api/apps`, Protok
 **Abweichungen:** keine fachlichen. Hinweis: Der Start aus den Quellen braucht `npm install` (esbuild, siehe MIG-12); die ausgelieferte Datei braucht nichts.
 
 **Offene Punkte:** CI auf GitHub läuft erst nach einem Push; lokal sind die Schritte nachgestellt (siehe MIG-14). **Nächster Schritt:** MIG-14.
+
+## MIG-14 – Abschließende Verifikation (11.12.2026)
+
+**Geändert:** `test/panel.test.js` – neue Testgruppe „App-Datei laden und Datenordner“ (siehe unten), Option `countInits` der Test-App (nur in den neuen Tests benutzt), `createPanel` kann Einstiegsdatei und Arbeitsverzeichnis wählen, `panel.stop()` erkennt auch per Signal beendete Prozesse (vorher hing ein zweites `stop()`). `test/exports.test.js` räumt seinen temporären Ordner auf. Keine bestehende Assertion geändert, kein Produktionscode geändert.
+
+**Ergänzte Regressionstests** (laufen gegen Quellen und gegen die ausgelieferte Datei):
+
+- *lädt bundle.js bei jedem Start neu: Neustart, Stopp/Start, Update, Zurück* – die Test-App zählt `init()`-Aufrufe je Modulinstanz; nach jedem Vorgang muss der Zähler 1 sein. Gegenprobe: Mit vorübergehend abgeschaltetem Löschen aus `require.cache` schlägt der Test fehl („Neustart lädt die Datei neu“); danach wiederhergestellt.
+- *relativer PANEL_DATA gilt ab dem Arbeitsverzeichnis* – Panel mit anderem Arbeitsverzeichnis und `PANEL_DATA=rel-daten`; `state.json`, App-Daten und Versionen liegen dort.
+- *ohne PANEL_DATA: panel-data neben der ausgelieferten Datei, unabhängig vom Arbeitsverzeichnis* – kopiert die Einstiegsdatei in einen eigenen temporären Ordner und startet sie aus einem anderen Arbeitsverzeichnis. Nur mit `PANEL_ENTRY` (test:dist); bei den Quellen wäre der Standard der Projektordner, den Tests nicht anfassen. Im Quellenlauf daher als übersprungen gemeldet.
+
+**Testläufe (Endstand):**
+
+| Befehl | Node 22.23.5 | Node 18.20.8 |
+|---|---|---|
+| `npm test` / `node --test` (Quellen) | 88 Tests: 87 bestanden, 1 übersprungen (nur für Bundle), 0 Fehler | ebenso |
+| `npm run test:dist` (Build, Kopie von `dist/panel.js` allein in leerem Ordner) | 24/24 bestanden | 24/24 bestanden |
+| CI-Schritte nachgestellt in frischem Klon (`npm ci`, `npm run build`, Prüfung `dist/` unverändert, `npm test`, `npm run test:dist`) | – | alle bestanden, `dist/` aktuell |
+
+**Weitere Prüfungen** (Hilfsskripte außerhalb des Repos, nachgebautes GitHub, nur temporäre Ordner):
+
+| Prüfung | Ergebnis |
+|---|---|
+| Importgraph `backend/` + `shared/` (39 Dateien, 116 interne Importe) | keine Zyklen; keine Schichtverletzung (Basis ← Infrastruktur ← Core ← Module ← API ← main, Importe nur auf gleiche oder tiefere Ebene); einzige Ausnahme `start-context.js → scripts/frontend.js`, nur beim Quellenstart, im Bundle ersetzt; nur eingebaute Node-Module |
+| Exporte aller Backend-Module | keine Map/Set-Objekte exportiert; Zustände je genau ein Eigentümer: `storage/state.js` (Apps), `runtime/registry.js` (laufende Apps), `logging/logger.js` (Protokolle), `core/actions/queue.js` (Warteschlangen, busy) |
+| Funktionszuordnung | alle 64 benannten Funktionen der Referenz-`panel.js` (Backend und Oberfläche) in den neuen Quellen definiert |
+| HTTP-API: 48 gleiche Anfragen an Referenz-`panel.js` und an eine isolierte Kopie von `dist/panel.js` (Host-/CSRF-Prüfung, 403/404/405/413/415/400/409/422/500, Anbinden, Prüfsumme, Node-Version, Ports, PATCH, Suche, kaputtes Update, Update, Neustart, Stopp, Zurück, Start, Protokolle, Entfernen, App-Anfragen mit Query und Body) | Status, Content-Type, Cache-Control und Inhalt gleich (Zeiten, Ports, Pfade normalisiert); einzige Unterschiede `GET /` und `/index.html`: Skriptinhalt (esbuild-Ausgabe, siehe MIG-12) |
+| UI im Browser: Referenz gegen isolierte Kopie von `dist/panel.js`, 14 Schritte wie in MIG-12 | identisch, keine JavaScript-Fehler |
+| Datenübernahme: Referenz-`panel.js` bindet an und aktualisiert, dann `dist/panel.js` auf denselben Datenordner, dann wieder die Referenz | App läuft weiter (Version, vorherige Version, Einstellungen, App-Daten übernommen); Zurückwechseln mit der neuen Datei, danach liest die alte Datei den Stand wieder; gleiche Felder in `state.json` |
+| Build zweimal, mit Node 22 und Node 18, sowie in anderem Ordner nach `npm ci` | jedes Mal SHA-256 `458efe8c…a2ee6b5` |
+| Bundle-Inhalt | nur `require` von `crypto`, `fs`, `http`, `https`, `net`, `os`, `path`; kein esbuild, kein `scripts/frontend` |
+
+**Build-Abnahme:**
+
+| ID | Ergebnis | Nachweis |
+|---|---|---|
+| B-01 | erfüllt | `dist/panel.js`, eine Datei, läuft allein in leerem Ordner (test:dist) |
+| B-02 | erfüllt | `target: node18`; test:dist mit Node 18.20.8 und 22.23.5 |
+| B-03 | erfüllt | Build prüft, dass nur `backend/` und `shared/` gebündelt sind; nur eingebaute Module; isolierter Test ohne Quellen und `node_modules` |
+| B-04 | erfüllt | HTML fest eingebettet (byte-gleich zu `buildFrontendHtml()`), Router bekommt es per `createPanelRouter(html)` |
+| B-05 | erfüllt | Verhaltenstests gegen das Bundle laden Test-Apps (`bundle.js`) zur Laufzeit |
+| B-06 | erfüllt | Regressionstest „lädt bundle.js bei jedem Start neu“ gegen das Bundle, mit Gegenprobe |
+| B-07 | erfüllt | Standard neben der Datei bei anderem Arbeitsverzeichnis; relativer `PANEL_DATA` ab Arbeitsverzeichnis; absoluter `PANEL_DATA` in allen übrigen Tests |
+| B-08 | erfüllt | `exports.test.js` gegen das Bundle |
+| B-09 | erfüllt | `exports.test.js`: kein Server, kein Datenordner mit `__PANEL_NO_START__` |
+
+**Abnahmekriterien Phase 1:**
+
+| ID | Stand | Nachweis |
+|---|---|---|
+| AK-01 | erfüllt | 64/64 Funktionen zugeordnet; Zuordnung je MIG-Abschnitt in diesem Protokoll |
+| AK-02 | erfüllt | bestehende 15 Verhaltenstests unverändert bestanden gegen `backend/main.js`, Node 18 und 22 |
+| AK-03 | erfüllt | Verhaltenstests, `test/unit/api.test.js`, API-Vergleich mit 48 Anfragen |
+| AK-04 | erfüllt | Betriebsstruktur unverändert (MIG-00), Datenübernahme alt → neu → alt geprüft; Löschen nur über die bestehende Entfernen-Funktion |
+| AK-05 | erfüllt | Importgraph ohne Zyklen (Backend und Browser-Module, MIG-12) |
+| AK-06 | erfüllt | ein Eigentümer je Zustand, keine Map-Exporte |
+| AK-07 | erfüllt | reproduzierbarer Build, B-01 bis B-09 |
+| AK-08 | erfüllt | test:dist 24/24 auf Node 18 und 22, isoliert |
+| AK-09 | **offen** | praktischer Test in Node.js Lab auf dem iPad durch den Nutzer (Ablauf im Migrationsplan, MIG-14). Desktop-Tests ersetzen ihn nicht. |
+| AK-10 | erfüllt, soweit automatisch prüfbar | keine beabsichtigte Verhaltensänderung; Unterschiede: Skript der Oberfläche gebündelt (MIG-12), zusätzliche 404-Prüfung in `configureApp` ohne Auswirkung über die API (MIG-10), Quellenstart braucht esbuild; Root-`panel.js` entfernt (MIG-13) |
+
+**Bekannte Risiken:** R-01 bis R-15 unverändert, keine stillschweigenden Korrekturen. R-03 und R-15 sind durch Tests als Ist-Verhalten festgehalten (MIG-09).
+
+**Offene Punkte:**
+- AK-09: iPad-Test in Node.js Lab durch den Nutzer: `dist/panel.js` als `panel.js` starten, Oberfläche im Browser öffnen, vertrauenswürdige Test-App anbinden, Start/Stopp/Neustart, Release-Suche und Update, absichtlich fehlerhaftes Test-Release und Zurückwechseln, Panel-Neustart mit erhaltenem Zustand, getrennte App-Daten. Keine echten Nutzerdaten für Fehlertests.
+- CI auf GitHub läuft erst nach dem Push des Branches.
+
+**Nächster Schritt:** manuelle Abnahme AK-09. Phase 2 und 3 nicht begonnen.
