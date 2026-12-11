@@ -32,18 +32,18 @@ const crypto = require('crypto');
 
 // Übergang während der Migration (MIG-01 bis MIG-12): ausgelagerte Teile kommen aus backend/ und shared/
 const {
-  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES, GITHUB_API
+  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES
 } = require('./backend/config');
 const { REQUIRED_ASSETS } = require('./shared/contracts/constants');
 const { PanelError, errText } = require('./backend/utils/errors');
-const { clock } = require('./backend/utils/time');
 const { withTimeout } = require('./backend/utils/timeout');
 const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
 const { writeVersion, removeDirectory, listDirectories } = require('./backend/infrastructure/filesystem/versions');
-const { httpGet } = require('./backend/infrastructure/network/http-client');
 const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
 const { lanAddresses } = require('./backend/infrastructure/network/addresses');
 const { loadState, saveState, getApps, findApp, registerApp, unregisterApp } = require('./backend/infrastructure/storage/state');
+const { downloadAsset } = require('./backend/infrastructure/git/github-client');
+const { latestRelease } = require('./backend/infrastructure/git/releases');
 const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
@@ -94,67 +94,9 @@ function repoId(repo) {
 
 // ===================================================================== GitHub
 
-async function githubApi(apiPath) {
-  let r;
-  try {
-    r = await httpGet(GITHUB_API + apiPath, { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
-  } catch (e) {
-    throw new PanelError(502, 'GitHub nicht erreichbar: ' + errText(e));
-  }
-  if (r.status === 200) {
-    try {
-      return JSON.parse(r.body.toString('utf8'));
-    } catch (e) {
-      throw new PanelError(502, 'GitHub hat keine gültige Antwort geschickt');
-    }
-  }
-  if (r.status === 404) throw new PanelError(404, 'Repo nicht gefunden. Ist es öffentlich und richtig geschrieben?');
-  if ((r.status === 403 || r.status === 429) && r.headers['x-ratelimit-remaining'] === '0') {
-    const reset = parseInt(r.headers['x-ratelimit-reset'], 10);
-    const when = reset ? ' Wieder möglich ab ' + clock(new Date(reset * 1000)).slice(0, 5) + ' Uhr.' : '';
-    throw new PanelError(429, 'GitHub-Limit erreicht (60 Anfragen pro Stunde ohne Anmeldung).' + when);
-  }
-  throw new PanelError(502, 'GitHub antwortet mit Status ' + r.status);
-}
-
-// Neuestes Release des Kanals, das alle nötigen Dateien hat
-async function latestRelease(app) {
-  const list = await githubApi('/repos/' + app.repo + '/releases?per_page=30');
-  if (!Array.isArray(list)) throw new PanelError(502, 'Unerwartete Antwort von GitHub');
-  for (const rel of list) {
-    if (rel.draft) continue;
-    if (rel.prerelease && app.channel !== 'vorab') continue;
-    const assets = {};
-    (rel.assets || []).forEach(function (a) {
-      if (REQUIRED_ASSETS.indexOf(a.name) !== -1) assets[a.name] = a.browser_download_url;
-    });
-    if (!REQUIRED_ASSETS.every(function (n) { return assets[n]; })) continue;
-    return {
-      tag: rel.tag_name,
-      version: String(rel.tag_name).replace(/^v/, ''),
-      prerelease: !!rel.prerelease,
-      publishedAt: rel.published_at || null,
-      url: rel.html_url || null,
-      assets: assets
-    };
-  }
-  return null;
-}
-
 function noReleaseText(app) {
   return 'Kein Release ' + (app.channel === 'vorab' ? '' : '(ohne Vorabversionen) ') +
     'mit ' + REQUIRED_ASSETS.join(', ') + ' gefunden';
-}
-
-async function downloadAsset(url, name) {
-  let r;
-  try {
-    r = await httpGet(url, { Accept: 'application/octet-stream' });
-  } catch (e) {
-    throw new PanelError(502, name + ' konnte nicht geladen werden: ' + errText(e));
-  }
-  if (r.status !== 200) throw new PanelError(502, name + ' konnte nicht geladen werden (Status ' + r.status + ')');
-  return r.body;
 }
 
 // Lädt ein Release, prüft es und legt es unter apps/<id>/versions/<tag>/ ab

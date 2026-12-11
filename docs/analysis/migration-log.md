@@ -106,3 +106,22 @@ Neu geprüft: Protokollformat und Konsolenausgabe, 300-Zeilen-Grenze, writeAtomi
 Neu geprüft: Start ohne Datei, gemeinsame Referenzen und Kopie der Liste, Speicherformat, Neuladen von Platte, unbekannte Felder bleiben erhalten, drei Arten beschädigter Datei (Syntax, `apps` kein Array, `null`) mit Sicherung und Protokoll, andere Lesefehler werden weitergereicht, Pfadfunktionen.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-04.
+
+## MIG-04 – GitHub-Kommunikation (11.12.2026)
+
+**Neue Dateien:** `backend/infrastructure/git/github-client.js` (githubApi, downloadAsset), `backend/infrastructure/git/releases.js` (latestRelease). Test: `test/unit/github.test.js`.
+
+**Geändert:** `panel.js` holt `downloadAsset` und `latestRelease` aus den Modulen; `githubApi`, `httpGet`, `clock` und `GITHUB_API` braucht es nicht mehr. `noReleaseText` bleibt bis MIG-09 in `panel.js` (Zielort laut Plan: `versions/updater.js`).
+
+**Verhalten:** unverändert, Code wörtlich übernommen. Kein Zustand, keine Mutation der App, keine Installation, keine Anmeldung/Tokens.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 45/45 bestanden |
+| `node18 --test` | 45/45 bestanden |
+
+Neu geprüft gegen nachgebauten Server: Auswahl des ersten passenden Releases (Entwurf übersprungen, Vorabversion nur im Kanal `vorab`, unvollständige Assets übersprungen, fremde Assets ignoriert), Tag ohne `v`, fehlende Metadaten → `null`, kein Treffer → `null`, Nicht-Array → 502, API-Header, ungültiges JSON → 502, 404-Text, Rate-Limit 403/429 mit und ohne Reset-Zeit → 429, sonstige Status → 502, nicht erreichbar → 502, Download mit Weiterleitung, Download-Status und -Netzfehler → 502.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-05.
