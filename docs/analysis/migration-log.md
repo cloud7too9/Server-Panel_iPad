@@ -66,3 +66,22 @@ Die 15 Tests sind ein Testlauf `Server-Panel` mit 14 Teiltests in `test/panel.te
 Neue Tests prüfen Standardwerte, alle Umgebungsvariablen, den Datenordner bei Start aus anderem Arbeitsverzeichnis, relativen `PANEL_DATA` (gilt wie bisher ab Arbeitsverzeichnis), PanelError/errText, clock und withTimeout.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-02.
+
+## MIG-02 – Grundlegende Infrastruktur (11.12.2026)
+
+**Neue Dateien:** `backend/infrastructure/logging/logger.js` (addLog, panelLog, getLogs, clearLogs; private `logs`-Map), `backend/infrastructure/filesystem/atomic.js` (writeAtomic), `backend/infrastructure/filesystem/versions.js` (writeVersion, removeDirectory, listDirectories), `backend/infrastructure/network/http-client.js` (httpGet), `backend/infrastructure/network/http-helpers.js` (readBody, send), `backend/infrastructure/network/addresses.js` (lanAddresses). Test: `test/unit/infrastructure.test.js`.
+
+**Geändert:** `panel.js` nutzt die Module. Direkte Zugriffe ersetzt: `logs.get(...) || []` → `getLogs`, `logs.delete` → `clearLogs`, die Schreibfolge in `install` → `writeVersion(dir, { 'bundle.js', 'host.json' })`, `readdirSync`/`rmSync` in `cleanupVersions`, `switchTo` und DELETE → `listDirectories`/`removeDirectory`. Nicht mehr benötigte Importe (`https`, `os`) entfernt.
+
+**Verhalten:** unverändert. `writeVersion` behält die Reihenfolge tmp löschen → tmp anlegen → Dateien in Reihenfolge schreiben → Ziel löschen → umbenennen, bei Fehler tmp löschen. `getLogs` liefert eine Kopie statt der internen Liste (gleicher JSON-Inhalt in der API).
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 34/34 bestanden |
+| `node18 --test` | 34/34 bestanden |
+
+Neu geprüft: Protokollformat und Konsolenausgabe, 300-Zeilen-Grenze, writeAtomic ohne Restdatei, writeVersion inkl. Aufräumen bei Fehler, httpGet mit User-Agent, Weitergabe der Header über Weiterleitungen, 5 erlaubte / 6 abgelehnte Weiterleitungen, 20-MB-Grenze, ungültige/nicht unterstützte Adresse, readBody mit 413 über 1 MB, send mit Objekt/Buffer/leerem Body. Nicht geprüft: 30-s-Socket-Timeout von httpGet (Code unverändert übernommen, Test wäre zu langsam).
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-03.

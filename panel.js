@@ -23,10 +23,8 @@
  */
 
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const net = require('net');
 const crypto = require('crypto');
 
@@ -34,13 +32,18 @@ const crypto = require('crypto');
 
 // Übergang während der Migration (MIG-01 bis MIG-12): ausgelagerte Teile kommen aus backend/ und shared/
 const {
-  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, STATE_FILE, CHECK_MINUTES, GITHUB_API,
-  MAX_BODY, MAX_DOWNLOAD, LOG_LINES
+  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, STATE_FILE, CHECK_MINUTES, GITHUB_API
 } = require('./backend/config');
 const { REQUIRED_ASSETS } = require('./shared/contracts/constants');
 const { PanelError, errText } = require('./backend/utils/errors');
 const { clock } = require('./backend/utils/time');
 const { withTimeout } = require('./backend/utils/timeout');
+const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
+const { writeAtomic } = require('./backend/infrastructure/filesystem/atomic');
+const { writeVersion, removeDirectory, listDirectories } = require('./backend/infrastructure/filesystem/versions');
+const { httpGet } = require('./backend/infrastructure/network/http-client');
+const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
+const { lanAddresses } = require('./backend/infrastructure/network/addresses');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
@@ -66,46 +69,6 @@ function isNewer(a, b) {
     if (pa[i] !== pb[i]) return pa[i] > pb[i];
   }
   return false;
-}
-
-function lanAddresses() {
-  const out = [];
-  const ifs = os.networkInterfaces();
-  Object.keys(ifs).forEach(function (name) {
-    (ifs[name] || []).forEach(function (a) {
-      if ((a.family === 'IPv4' || a.family === 4) && !a.internal) out.push(a.address);
-    });
-  });
-  return out;
-}
-
-function writeAtomic(file, text) {
-  const tmp = file + '.tmp';
-  const fd = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(fd, text);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, file);
-}
-
-// ===================================================================== Protokoll
-
-const logs = new Map(); // App-ID oder 'panel' → Zeilen
-
-function addLog(id, msg) {
-  const line = '[' + clock(new Date()) + '] ' + msg;
-  let lines = logs.get(id);
-  if (!lines) logs.set(id, lines = []);
-  lines.push(line);
-  if (lines.length > LOG_LINES) lines.splice(0, lines.length - LOG_LINES);
-  console.log((id === 'panel' ? '' : '[' + id + '] ') + line);
-}
-
-function panelLog(msg) {
-  addLog('panel', msg);
 }
 
 // ===================================================================== Zustand
@@ -165,42 +128,6 @@ function repoId(repo) {
 }
 
 // ===================================================================== GitHub
-
-// HTTP-GET mit Weiterleitungen. Kein fetch: Das gibt es in Node.js Lab nicht.
-function httpGet(url, headers, redirects) {
-  redirects = redirects || 0;
-  return new Promise(function (resolve, reject) {
-    let u;
-    try {
-      u = new URL(url);
-    } catch (e) {
-      return reject(new Error('Ungültige Adresse: ' + url));
-    }
-    const lib = u.protocol === 'https:' ? https : u.protocol === 'http:' ? http : null;
-    if (!lib) return reject(new Error('Nicht unterstützte Adresse: ' + url));
-
-    const req = lib.get(u, { headers: Object.assign({ 'User-Agent': 'server-panel-ipad/' + PANEL.version }, headers) }, function (res) {
-      if ([301, 302, 303, 307, 308].indexOf(res.statusCode) !== -1 && res.headers.location) {
-        res.resume();
-        if (redirects >= 5) return reject(new Error('Zu viele Weiterleitungen'));
-        return resolve(httpGet(new URL(res.headers.location, u).toString(), headers, redirects + 1));
-      }
-      const chunks = [];
-      let size = 0;
-      res.on('data', function (c) {
-        size += c.length;
-        if (size > MAX_DOWNLOAD) req.destroy(new Error('Datei größer als 20 MB'));
-        else chunks.push(c);
-      });
-      res.on('end', function () {
-        resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) });
-      });
-      res.on('error', reject);
-    });
-    req.setTimeout(30000, function () { req.destroy(new Error('Zeitüberschreitung bei ' + u.host)); });
-    req.on('error', reject);
-  });
-}
 
 async function githubApi(apiPath) {
   let r;
@@ -292,18 +219,7 @@ async function install(app, rel) {
 
   const relDir = path.join('apps', app.id, 'versions', String(rel.tag).replace(/[^A-Za-z0-9._-]/g, '_'));
   const dir = path.join(DATA_DIR, relDir);
-  const tmp = dir + '.tmp';
-  fs.rmSync(tmp, { recursive: true, force: true });
-  try {
-    fs.mkdirSync(tmp, { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'bundle.js'), bundle);
-    fs.writeFileSync(path.join(tmp, 'host.json'), hostText);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tmp, dir);
-  } catch (e) {
-    fs.rmSync(tmp, { recursive: true, force: true });
-    throw e;
-  }
+  writeVersion(dir, { 'bundle.js': bundle, 'host.json': hostText });
 
   return {
     version: rel.version,
@@ -323,48 +239,19 @@ function cleanupVersions(app) {
   const keep = [app.current, app.previous].filter(Boolean).map(function (i) { return path.join(DATA_DIR, i.dir); });
   let entries = [];
   try {
-    entries = fs.readdirSync(base);
+    entries = listDirectories(base);
   } catch (e) {
     return;
   }
   entries.forEach(function (name) {
     const full = path.join(base, name);
-    if (keep.indexOf(full) === -1) fs.rmSync(full, { recursive: true, force: true });
+    if (keep.indexOf(full) === -1) removeDirectory(full);
   });
 }
 
 // ===================================================================== Apps ausführen
 
 const running = new Map(); // App-ID → { mod, server, file }
-
-function readBody(req, res, done) {
-  const chunks = [];
-  let size = 0;
-  let tooLarge = false;
-  req.on('data', function (c) {
-    if (tooLarge) return;
-    size += c.length;
-    if (size > MAX_BODY) {
-      tooLarge = true;
-      res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', Connection: 'close' });
-      res.end(JSON.stringify({ error: 'Anfrage größer als 1 MB' }));
-    } else {
-      chunks.push(c);
-    }
-  });
-  req.on('end', function () {
-    if (!tooLarge) done(Buffer.concat(chunks));
-  });
-}
-
-function send(res, status, headers, body) {
-  if (res.headersSent) return;
-  if (body != null && typeof body !== 'string' && !Buffer.isBuffer(body) && !(body instanceof Uint8Array)) {
-    body = JSON.stringify(body);
-  }
-  res.writeHead(status, headers || {});
-  res.end(body == null ? '' : body);
-}
 
 function appHandler(id, mod) {
   return function (req, res) {
@@ -505,7 +392,7 @@ async function switchTo(app, inst, what, fresh) {
         // Nicht bei jeder Suche erneut versuchen
         app.skipVersion = inst.version;
         app.skipReason = 'startfehler';
-        fs.rmSync(path.join(DATA_DIR, inst.dir), { recursive: true, force: true });
+        removeDirectory(path.join(DATA_DIR, inst.dir));
       }
       saveState();
       try {
@@ -737,7 +624,7 @@ async function panelRoute(method, p, headers, rawBody) {
     });
   }
   if (method === 'GET' && p === '/api/apps') return json(200, { apps: state.apps.map(view) });
-  if (method === 'GET' && p === '/api/log') return json(200, { lines: logs.get('panel') || [] });
+  if (method === 'GET' && p === '/api/log') return json(200, { lines: getLogs('panel') });
 
   const body = method === 'GET' ? {} : parseJsonBody(headers, rawBody);
 
@@ -753,7 +640,7 @@ async function panelRoute(method, p, headers, rawBody) {
   const action = m[2] || '';
   if (!findApp(id)) throw new PanelError(404, 'App nicht gefunden');
 
-  if (method === 'GET' && action === 'log') return json(200, { lines: logs.get(id) || [] });
+  if (method === 'GET' && action === 'log') return json(200, { lines: getLogs(id) });
 
   if (!action) {
     if (method === 'PATCH') {
@@ -780,8 +667,8 @@ async function panelRoute(method, p, headers, rawBody) {
         await stopApp(app);
         state.apps = state.apps.filter(function (a) { return a !== app; });
         saveState();
-        fs.rmSync(appDir(id), { recursive: true, force: true });
-        logs.delete(id);
+        removeDirectory(appDir(id));
+        clearLogs(id);
         panelLog('Entfernt: ' + app.repo);
       });
       return json(200, { message: 'Entfernt' });
