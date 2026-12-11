@@ -125,3 +125,22 @@ Neu geprüft: Start ohne Datei, gemeinsame Referenzen und Kopie der Liste, Speic
 Neu geprüft gegen nachgebauten Server: Auswahl des ersten passenden Releases (Entwurf übersprungen, Vorabversion nur im Kanal `vorab`, unvollständige Assets übersprungen, fremde Assets ignoriert), Tag ohne `v`, fehlende Metadaten → `null`, kein Treffer → `null`, Nicht-Array → 502, API-Header, ungültiges JSON → 502, 404-Text, Rate-Limit 403/429 mit und ohne Reset-Zeit → 429, sonstige Status → 502, nicht erreichbar → 502, Download mit Weiterleitung, Download-Status und -Netzfehler → 502.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-05.
+
+## MIG-05 – Vertragsprüfung (11.12.2026)
+
+**Neue Dateien:** `backend/modules/contracts/checksum.js` (validateChecksum; sha256 privat), `backend/modules/contracts/manifest.js` (parseManifest, validateManifest), `backend/modules/contracts/app-contract.js` (validateAppModule, getRequiredAssets). Test: `test/unit/contracts.test.js`.
+
+**Geändert:** `install` in `panel.js` ruft validateChecksum → parseManifest → validateManifest mit Prüfkontext `{ appId, panelPort, nodeMajor, occupiedPorts }` auf (AE-05). `occupiedPorts` wird aus `getApps()` gebildet: alle Apps mit installierter Version, in Listenreihenfolge, mit Port, ID und Name der Version. Der Validator schließt die eigene ID aus und meldet die erste andere App mit dem Port, wie bisher. `startApp` ruft validateAppModule und löscht bei Fehler wie bisher den Modul-Cache.
+
+**Verhalten:** unverändert. Reihenfolge Prüfsumme → JSON → Port gültig → Panel-Port → Port anderer App → Node-Version erhalten, ebenso Status (422/409/500) und Texte. Keine strengere Prüfung: `host.json` mit `null` führt wie bisher zu einem TypeError (500), `minNode` ohne Zahl wird wie bisher ignoriert.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 52/52 bestanden |
+| `node18 --test` | 52/52 bestanden |
+
+Neu geprüft: gültige/ungültige Prüfsummen (Großschreibung, Whitespace, leer), JSON-Fehler, Portgrenzen und Typen, Panel-Port, belegter Port mit Name der ersten anderen App, eigener Port erlaubt, minNode als Zahl/Text/fehlend, Reihenfolge der Prüfungen, Modulvertrag mit fehlenden/falschen Funktionen, Pflicht-Assets als Kopie. Die Integration in `install`/`startApp` decken die Verhaltenstests ab (falsche Prüfsumme, doppelter Port).
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-06.

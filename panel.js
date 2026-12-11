@@ -26,7 +26,6 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
-const crypto = require('crypto');
 
 // ===================================================================== Einstellungen
 
@@ -44,16 +43,15 @@ const { lanAddresses } = require('./backend/infrastructure/network/addresses');
 const { loadState, saveState, getApps, findApp, registerApp, unregisterApp } = require('./backend/infrastructure/storage/state');
 const { downloadAsset } = require('./backend/infrastructure/git/github-client');
 const { latestRelease } = require('./backend/infrastructure/git/releases');
+const { validateChecksum } = require('./backend/modules/contracts/checksum');
+const { parseManifest, validateManifest } = require('./backend/modules/contracts/manifest');
+const { validateAppModule } = require('./backend/modules/contracts/app-contract');
 const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
 
 // ===================================================================== Hilfsfunktionen
-
-function sha256(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
 
 // "v1.2.3" oder "1.2.3" → [1, 2, 3]
 function parseVersion(v) {
@@ -106,23 +104,17 @@ async function install(app, rel) {
   const shaText = (await downloadAsset(rel.assets['bundle.js.sha256'], 'bundle.js.sha256')).toString('utf8');
   const hostText = (await downloadAsset(rel.assets['host.json'], 'host.json')).toString('utf8');
 
-  const expected = (shaText.trim().split(/\s+/)[0] || '').toLowerCase();
-  if (expected !== sha256(bundle)) throw new PanelError(422, 'Prüfsumme von bundle.js stimmt nicht. Download beschädigt?');
-
-  let host;
-  try {
-    host = JSON.parse(hostText);
-  } catch (e) {
-    throw new PanelError(422, 'host.json ist kein gültiges JSON');
-  }
+  validateChecksum(bundle, shaText);
+  const host = parseManifest(hostText);
+  validateManifest(host, {
+    appId: app.id,
+    panelPort: PANEL_PORT,
+    nodeMajor: parseInt(process.versions.node, 10),
+    occupiedPorts: getApps().filter(function (a) { return a.current; }).map(function (a) {
+      return { port: a.current.port, appId: a.id, name: a.current.name };
+    })
+  });
   const port = host.port;
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new PanelError(422, 'host.json: port fehlt oder ist ungültig');
-  if (port === PANEL_PORT) throw new PanelError(409, 'Port ' + port + ' benutzt das Panel selbst');
-  const other = getApps().find(function (a) { return a.id !== app.id && a.current && a.current.port === port; });
-  if (other) throw new PanelError(409, 'Port ' + port + ' ist schon von ' + other.current.name + ' belegt');
-  const minNode = Number(host.minNode || 0);
-  const nodeMajor = parseInt(process.versions.node, 10);
-  if (minNode && nodeMajor < minNode) throw new PanelError(422, 'Die App braucht Node ' + minNode + ', hier läuft Node ' + nodeMajor);
 
   const relDir = versionRelDir(app.id, rel.tag);
   const dir = resolveDataPath(relDir);
@@ -233,9 +225,11 @@ async function startApp(app) {
     forgetModule(file);
     throw new PanelError(500, 'App lässt sich nicht laden: ' + errText(e));
   }
-  if (!mod || typeof mod.init !== 'function' || typeof mod.handle !== 'function') {
+  try {
+    validateAppModule(mod);
+  } catch (e) {
     forgetModule(file);
-    throw new PanelError(500, 'bundle.js erfüllt den Vertrag nicht: init() und handle() fehlen');
+    throw e;
   }
 
   const ctx = {
