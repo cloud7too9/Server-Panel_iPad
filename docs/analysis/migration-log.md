@@ -184,3 +184,22 @@ Neu geprüft: Registry, Laden einer externen Datei, Cache bleibt bis `forgetModu
 Neu geprüft: Reihenfolge pro ID, Parallelität verschiedener IDs, Busy-Text während und nach der Aktion, Weiterlaufen nach Fehler, withApp mit 404, gleicher App-Referenz, Setzen/Löschen von `error` bzw. `checkError` mit Speichern, kein Speichern wenn die App während der Aktion entfernt wurde (Erfolg und Fehler).
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-08.
+
+## MIG-08 – Dienstverwaltung (11.12.2026)
+
+**Neue Datei:** `backend/modules/services/lifecycle.js` (startApp, stopApp, restartApp, isRunning; callStop privat). Test: `test/unit/lifecycle.test.js`.
+
+**Geändert:** `panel.js` nutzt das Modul. Die Neustart-Aktion der API ruft `restartApp` (stop, dann start) statt beider Aufrufe einzeln; `wantRunning = true` setzt weiterhin die API vorher.
+
+**Verhalten:** unverändert, Start- und Stoppschritte samt Fehlerpfaden wörtlich übernommen: Registry prüfen → Version prüfen → Datei bestimmen → Cache löschen und laden → Vertrag prüfen → Datenordner → init (20 s) → Server → Registry → Protokoll. Stopp: Registry-Eintrag zuerst entfernen → Server schließen (3 s) → stop() (5 s, optional) → Cache löschen → Protokoll. Kein eigener Zustand, kein Setzen von `wantRunning`, keine Sperre.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 64/64 bestanden |
+| `node18 --test` | 64/64 bestanden |
+
+Neu geprüft: Start mit Datenordner und `ctx.log`, Host-Flag in der App, doppelter Start/Stopp ohne Wirkung, `wantRunning` bleibt unberührt, Cache nach Stopp leer, Neustart lädt geänderte Datei, Fehler ohne Version (409), Syntaxfehler (500), Vertragsfehler (500), init-Fehler mit stop() und Cache-Löschen (500), belegter Port mit stop() (409), fehlendes und fehlschlagendes stop() im Protokoll. Nicht geprüft: 20-s-Timeout von init() und 5-s-Timeout von stop() (Code unverändert, zu langsam für Tests).
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-09.

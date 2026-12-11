@@ -23,7 +23,6 @@
  */
 
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
 const net = require('net');
 
@@ -35,7 +34,6 @@ const {
 } = require('./backend/config');
 const { REQUIRED_ASSETS } = require('./shared/contracts/constants');
 const { PanelError, errText } = require('./backend/utils/errors');
-const { withTimeout } = require('./backend/utils/timeout');
 const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
 const { writeVersion, removeDirectory, listDirectories } = require('./backend/infrastructure/filesystem/versions');
 const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
@@ -45,14 +43,10 @@ const { downloadAsset } = require('./backend/infrastructure/git/github-client');
 const { latestRelease } = require('./backend/infrastructure/git/releases');
 const { validateChecksum } = require('./backend/modules/contracts/checksum');
 const { parseManifest, validateManifest } = require('./backend/modules/contracts/manifest');
-const { validateAppModule } = require('./backend/modules/contracts/app-contract');
-const { isRunning, getRunning, registerRunning, unregisterRunning } = require('./backend/infrastructure/runtime/registry');
-const { loadModule, forgetModule } = require('./backend/infrastructure/runtime/module-loader');
-const { createServer, listen, closeServer } = require('./backend/infrastructure/runtime/server');
-const { appHandler } = require('./backend/infrastructure/runtime/app-handler');
+const { startApp, stopApp, restartApp, isRunning } = require('./backend/modules/services/lifecycle');
 const { exclusive, getBusy } = require('./backend/core/actions/queue');
 const { withApp } = require('./backend/core/actions/execute');
-const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
+const { appDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
@@ -155,78 +149,6 @@ function cleanupVersions(app) {
 }
 
 // ===================================================================== Apps ausführen
-
-async function callStop(app, mod) {
-  if (typeof mod.stop !== 'function') {
-    addLog(app.id, 'Hinweis: Die App hat kein stop(). Ihre Timer laufen bis zum Neustart des Panels weiter.');
-    return;
-  }
-  try {
-    await withTimeout(Promise.resolve().then(function () { return mod.stop(); }), 5000, 'stop()');
-  } catch (e) {
-    addLog(app.id, 'stop() fehlgeschlagen: ' + errText(e));
-  }
-}
-
-async function startApp(app) {
-  if (isRunning(app.id)) return;
-  if (!app.current) throw new PanelError(409, 'Keine Version installiert');
-  const inst = app.current;
-  const file = path.join(resolveDataPath(inst.dir), 'bundle.js');
-
-  let mod;
-  try {
-    forgetModule(file);
-    mod = loadModule(file);
-  } catch (e) {
-    forgetModule(file);
-    throw new PanelError(500, 'App lässt sich nicht laden: ' + errText(e));
-  }
-  try {
-    validateAppModule(mod);
-  } catch (e) {
-    forgetModule(file);
-    throw e;
-  }
-
-  const ctx = {
-    dataDir: appDataDir(app.id),
-    log: function (msg) { addLog(app.id, String(msg)); }
-  };
-  fs.mkdirSync(ctx.dataDir, { recursive: true });
-  try {
-    await withTimeout(Promise.resolve().then(function () { return mod.init(ctx); }), 20000, 'init()');
-  } catch (e) {
-    await callStop(app, mod);
-    forgetModule(file);
-    throw new PanelError(500, 'Start fehlgeschlagen: ' + errText(e));
-  }
-
-  const server = createServer(appHandler(app.id, mod));
-  try {
-    await listen(server, inst.port);
-  } catch (e) {
-    await callStop(app, mod);
-    forgetModule(file);
-    throw new PanelError(409, e.code === 'EADDRINUSE'
-      ? 'Port ' + inst.port + ' ist belegt. Läuft dort noch ein anderes Programm?'
-      : 'Server startet nicht: ' + errText(e));
-  }
-  server.on('error', function (e) { addLog(app.id, 'Serverfehler: ' + errText(e)); });
-
-  registerRunning(app.id, { mod: mod, server: server, file: file });
-  addLog(app.id, 'Läuft: Version ' + inst.version + ' auf Port ' + inst.port);
-}
-
-async function stopApp(app) {
-  const r = getRunning(app.id);
-  if (!r) return;
-  unregisterRunning(app.id);
-  await closeServer(r.server);
-  await callStop(app, r.mod);
-  forgetModule(r.file);
-  addLog(app.id, 'Gestoppt');
-}
 
 // Wechselt auf eine andere installierte Version. Startet sie nicht, geht es zurück.
 async function switchTo(app, inst, what, fresh) {
@@ -516,8 +438,7 @@ async function panelRoute(method, p, headers, rawBody) {
     case 'restart':
       message = await withApp(id, 'Startet neu …', async function (app) {
         app.wantRunning = true;
-        await stopApp(app);
-        await startApp(app);
+        await restartApp(app);
         return 'Neu gestartet';
       });
       break;
