@@ -32,18 +32,19 @@ const crypto = require('crypto');
 
 // Übergang während der Migration (MIG-01 bis MIG-12): ausgelagerte Teile kommen aus backend/ und shared/
 const {
-  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, STATE_FILE, CHECK_MINUTES, GITHUB_API
+  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES, GITHUB_API
 } = require('./backend/config');
 const { REQUIRED_ASSETS } = require('./shared/contracts/constants');
 const { PanelError, errText } = require('./backend/utils/errors');
 const { clock } = require('./backend/utils/time');
 const { withTimeout } = require('./backend/utils/timeout');
 const { addLog, panelLog, getLogs, clearLogs } = require('./backend/infrastructure/logging/logger');
-const { writeAtomic } = require('./backend/infrastructure/filesystem/atomic');
 const { writeVersion, removeDirectory, listDirectories } = require('./backend/infrastructure/filesystem/versions');
 const { httpGet } = require('./backend/infrastructure/network/http-client');
 const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
 const { lanAddresses } = require('./backend/infrastructure/network/addresses');
+const { loadState, saveState, getApps, findApp, registerApp, unregisterApp } = require('./backend/infrastructure/storage/state');
+const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
@@ -71,43 +72,7 @@ function isNewer(a, b) {
   return false;
 }
 
-// ===================================================================== Zustand
-
-let state = { apps: [] };
-
-function loadState() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  let text;
-  try {
-    text = fs.readFileSync(STATE_FILE, 'utf8');
-  } catch (e) {
-    if (e.code === 'ENOENT') return;
-    throw e;
-  }
-  try {
-    state = JSON.parse(text);
-    if (!Array.isArray(state.apps)) throw new Error('apps fehlt');
-  } catch (e) {
-    // Kaputte Datei beiseitelegen statt das Panel nicht starten zu lassen.
-    // Die Daten der Apps bleiben erhalten und werden beim erneuten Anbinden weiterverwendet.
-    const backup = STATE_FILE + '.kaputt-' + Date.now();
-    fs.renameSync(STATE_FILE, backup);
-    state = { apps: [] };
-    panelLog('Einstellungen waren beschädigt (' + errText(e) + '), gesichert als ' + path.basename(backup) + '. Bitte Repos neu anbinden.');
-  }
-}
-
-function saveState() {
-  writeAtomic(STATE_FILE, JSON.stringify(state, null, 2));
-}
-
-function findApp(id) {
-  return state.apps.find(function (a) { return a.id === id; }) || null;
-}
-
-function appDir(id) {
-  return path.join(DATA_DIR, 'apps', id);
-}
+// ===================================================================== Repo-Adresse
 
 // "owner/repo", "github.com/owner/repo" oder "https://github.com/owner/repo(.git)(/…)"
 function parseRepo(input) {
@@ -211,14 +176,14 @@ async function install(app, rel) {
   const port = host.port;
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new PanelError(422, 'host.json: port fehlt oder ist ungültig');
   if (port === PANEL_PORT) throw new PanelError(409, 'Port ' + port + ' benutzt das Panel selbst');
-  const other = state.apps.find(function (a) { return a.id !== app.id && a.current && a.current.port === port; });
+  const other = getApps().find(function (a) { return a.id !== app.id && a.current && a.current.port === port; });
   if (other) throw new PanelError(409, 'Port ' + port + ' ist schon von ' + other.current.name + ' belegt');
   const minNode = Number(host.minNode || 0);
   const nodeMajor = parseInt(process.versions.node, 10);
   if (minNode && nodeMajor < minNode) throw new PanelError(422, 'Die App braucht Node ' + minNode + ', hier läuft Node ' + nodeMajor);
 
-  const relDir = path.join('apps', app.id, 'versions', String(rel.tag).replace(/[^A-Za-z0-9._-]/g, '_'));
-  const dir = path.join(DATA_DIR, relDir);
+  const relDir = versionRelDir(app.id, rel.tag);
+  const dir = resolveDataPath(relDir);
   writeVersion(dir, { 'bundle.js': bundle, 'host.json': hostText });
 
   return {
@@ -235,8 +200,8 @@ async function install(app, rel) {
 
 // Nur die aktuelle und die vorherige Version behalten
 function cleanupVersions(app) {
-  const base = path.join(appDir(app.id), 'versions');
-  const keep = [app.current, app.previous].filter(Boolean).map(function (i) { return path.join(DATA_DIR, i.dir); });
+  const base = versionsDir(app.id);
+  const keep = [app.current, app.previous].filter(Boolean).map(function (i) { return resolveDataPath(i.dir); });
   let entries = [];
   try {
     entries = listDirectories(base);
@@ -316,7 +281,7 @@ async function startApp(app) {
   if (running.has(app.id)) return;
   if (!app.current) throw new PanelError(409, 'Keine Version installiert');
   const inst = app.current;
-  const file = path.join(DATA_DIR, inst.dir, 'bundle.js');
+  const file = path.join(resolveDataPath(inst.dir), 'bundle.js');
 
   let mod;
   try {
@@ -332,7 +297,7 @@ async function startApp(app) {
   }
 
   const ctx = {
-    dataDir: path.join(appDir(app.id), 'data'),
+    dataDir: appDataDir(app.id),
     log: function (msg) { addLog(app.id, String(msg)); }
   };
   fs.mkdirSync(ctx.dataDir, { recursive: true });
@@ -392,7 +357,7 @@ async function switchTo(app, inst, what, fresh) {
         // Nicht bei jeder Suche erneut versuchen
         app.skipVersion = inst.version;
         app.skipReason = 'startfehler';
-        removeDirectory(path.join(DATA_DIR, inst.dir));
+        removeDirectory(resolveDataPath(inst.dir));
       }
       saveState();
       try {
@@ -484,7 +449,7 @@ function addApp(input) {
     app.current = await install(app, rel);
     app.latest = rel;
     app.lastCheck = new Date().toISOString();
-    state.apps.push(app);
+    registerApp(app);
     saveState();
     addLog(id, 'Angebunden: ' + repo + ' (Kanal ' + (app.channel === 'vorab' ? 'Vorabversion' : 'Stabil') + ')');
 
@@ -524,7 +489,7 @@ async function rollbackApp(app) {
 }
 
 async function autoCheck() {
-  for (const app of state.apps.slice()) {
+  for (const app of getApps()) {
     await withApp(app.id, 'Sucht nach Updates …', async function (a) {
       const rel = await checkApp(a);
       if (!a.autoUpdate || !rel || !a.current) return;
@@ -623,7 +588,7 @@ async function panelRoute(method, p, headers, rawBody) {
       pruefMinuten: CHECK_MINUTES
     });
   }
-  if (method === 'GET' && p === '/api/apps') return json(200, { apps: state.apps.map(view) });
+  if (method === 'GET' && p === '/api/apps') return json(200, { apps: getApps().map(view) });
   if (method === 'GET' && p === '/api/log') return json(200, { lines: getLogs('panel') });
 
   const body = method === 'GET' ? {} : parseJsonBody(headers, rawBody);
@@ -665,7 +630,7 @@ async function panelRoute(method, p, headers, rawBody) {
     if (method === 'DELETE') {
       await withApp(id, 'Wird entfernt …', async function (app) {
         await stopApp(app);
-        state.apps = state.apps.filter(function (a) { return a !== app; });
+        unregisterApp(app.id);
         saveState();
         removeDirectory(appDir(id));
         clearLogs(id);
@@ -1183,7 +1148,7 @@ function main() {
   });
 
   // Apps starten, die beim letzten Mal liefen; danach nach Updates suchen
-  const starts = state.apps.filter(function (a) { return a.wantRunning; }).map(function (a) {
+  const starts = getApps().filter(function (a) { return a.wantRunning; }).map(function (a) {
     return withApp(a.id, 'Startet …', startApp).catch(function (e) {
       addLog(a.id, 'Start fehlgeschlagen: ' + errText(e));
     });

@@ -187,7 +187,7 @@ Frontend-Bereitstellung: fertiges HTML (inkl. eingebetteter CSS/JS) bei Quellens
 - [x] MIG-00 Ausgangszustand
 - [x] MIG-01 Config / Shared / Utils
 - [x] MIG-02 Infrastruktur
-- [ ] MIG-03 Persistenz
+- [x] MIG-03 Persistenz
 - [ ] MIG-04 GitHub
 - [ ] MIG-05 Verträge (bestehende Prüfungen)
 - [ ] MIG-06 Runtime

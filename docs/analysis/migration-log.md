@@ -85,3 +85,24 @@ Neue Tests prüfen Standardwerte, alle Umgebungsvariablen, den Datenordner bei S
 Neu geprüft: Protokollformat und Konsolenausgabe, 300-Zeilen-Grenze, writeAtomic ohne Restdatei, writeVersion inkl. Aufräumen bei Fehler, httpGet mit User-Agent, Weitergabe der Header über Weiterleitungen, 5 erlaubte / 6 abgelehnte Weiterleitungen, 20-MB-Grenze, ungültige/nicht unterstützte Adresse, readBody mit 413 über 1 MB, send mit Objekt/Buffer/leerem Body. Nicht geprüft: 30-s-Socket-Timeout von httpGet (Code unverändert übernommen, Test wäre zu langsam).
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-03.
+
+## MIG-03 – Persistenz (11.12.2026)
+
+**Neue Dateien:** `backend/infrastructure/storage/state.js` (loadState, saveState, getApps, findApp, registerApp, unregisterApp; privater `state`), `backend/infrastructure/storage/paths.js` (appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath). Test: `test/unit/storage.test.js`.
+
+**Geändert:** `panel.js` greift nicht mehr direkt auf `state` zu: `state.apps.push` → `registerApp`, `state.apps.slice()`/`.map`/`.filter` → `getApps()`, Filter beim Entfernen → `unregisterApp`. Alle Pfade im Datenordner kommen aus `paths.js` (vorher an vier Stellen mit `DATA_DIR` zusammengesetzt).
+
+**Verhalten:** unverändert. `unregisterApp(id)` entfernt wie bisher genau das Objekt, das `findApp(id)` liefert. Speichern bleibt an den bisherigen Stellen; register/unregister speichern nicht selbst. Beschädigte Datei wird wie bisher als `state.json.kaputt-<Zeit>` gesichert und protokolliert.
+
+**Betriebsstruktur:** wie in MIG-00 entschieden unverändert. `paths.js` beschreibt sie im Kopfkommentar. Keine Datenmigration nötig.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 40/40 bestanden |
+| `node18 --test` | 40/40 bestanden |
+
+Neu geprüft: Start ohne Datei, gemeinsame Referenzen und Kopie der Liste, Speicherformat, Neuladen von Platte, unbekannte Felder bleiben erhalten, drei Arten beschädigter Datei (Syntax, `apps` kein Array, `null`) mit Sicherung und Protokoll, andere Lesefehler werden weitergereicht, Pfadfunktionen.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-04.
