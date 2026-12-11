@@ -46,6 +46,10 @@ const { latestRelease } = require('./backend/infrastructure/git/releases');
 const { validateChecksum } = require('./backend/modules/contracts/checksum');
 const { parseManifest, validateManifest } = require('./backend/modules/contracts/manifest');
 const { validateAppModule } = require('./backend/modules/contracts/app-contract');
+const { isRunning, getRunning, registerRunning, unregisterRunning } = require('./backend/infrastructure/runtime/registry');
+const { loadModule, forgetModule } = require('./backend/infrastructure/runtime/module-loader');
+const { createServer, listen, closeServer } = require('./backend/infrastructure/runtime/server');
+const { appHandler } = require('./backend/infrastructure/runtime/app-handler');
 const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
@@ -150,55 +154,6 @@ function cleanupVersions(app) {
 
 // ===================================================================== Apps ausführen
 
-const running = new Map(); // App-ID → { mod, server, file }
-
-function appHandler(id, mod) {
-  return function (req, res) {
-    readBody(req, res, function (body) {
-      const url = new URL(req.url, 'http://localhost');
-      const query = {};
-      url.searchParams.forEach(function (v, k) { query[k] = v; });
-      const call = Promise.resolve().then(function () {
-        return mod.handle({ method: req.method, path: url.pathname, query: query, headers: req.headers, body: body });
-      });
-      withTimeout(call, 30000, 'handle()').then(function (out) {
-        if (!out || !Number.isInteger(out.status)) throw new Error('handle() hat keine gültige Antwort geliefert');
-        send(res, out.status, out.headers, out.body);
-      }).catch(function (e) {
-        addLog(id, 'Fehler bei ' + req.method + ' ' + url.pathname + ': ' + errText(e));
-        send(res, 500, { 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({ error: 'Interner Fehler' }));
-      });
-    });
-  };
-}
-
-function listen(server, port) {
-  return new Promise(function (resolve, reject) {
-    server.once('error', reject);
-    server.listen(port, '0.0.0.0', function () {
-      server.removeListener('error', reject);
-      resolve();
-    });
-  });
-}
-
-function closeServer(server) {
-  return new Promise(function (resolve) {
-    const t = setTimeout(resolve, 3000);
-    server.close(function () { clearTimeout(t); resolve(); });
-    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
-  });
-}
-
-// Node legt Module unter ihrem echten Pfad ab (Symlinks aufgelöst), daher über require.resolve
-function forgetModule(file) {
-  try {
-    delete require.cache[require.resolve(file)];
-  } catch (e) {
-    // Datei gibt es nicht mehr: nichts zu vergessen
-  }
-}
-
 async function callStop(app, mod) {
   if (typeof mod.stop !== 'function') {
     addLog(app.id, 'Hinweis: Die App hat kein stop(). Ihre Timer laufen bis zum Neustart des Panels weiter.');
@@ -212,7 +167,7 @@ async function callStop(app, mod) {
 }
 
 async function startApp(app) {
-  if (running.has(app.id)) return;
+  if (isRunning(app.id)) return;
   if (!app.current) throw new PanelError(409, 'Keine Version installiert');
   const inst = app.current;
   const file = path.join(resolveDataPath(inst.dir), 'bundle.js');
@@ -220,7 +175,7 @@ async function startApp(app) {
   let mod;
   try {
     forgetModule(file);
-    mod = require(file);
+    mod = loadModule(file);
   } catch (e) {
     forgetModule(file);
     throw new PanelError(500, 'App lässt sich nicht laden: ' + errText(e));
@@ -245,7 +200,7 @@ async function startApp(app) {
     throw new PanelError(500, 'Start fehlgeschlagen: ' + errText(e));
   }
 
-  const server = http.createServer(appHandler(app.id, mod));
+  const server = createServer(appHandler(app.id, mod));
   try {
     await listen(server, inst.port);
   } catch (e) {
@@ -257,14 +212,14 @@ async function startApp(app) {
   }
   server.on('error', function (e) { addLog(app.id, 'Serverfehler: ' + errText(e)); });
 
-  running.set(app.id, { mod: mod, server: server, file: file });
+  registerRunning(app.id, { mod: mod, server: server, file: file });
   addLog(app.id, 'Läuft: Version ' + inst.version + ' auf Port ' + inst.port);
 }
 
 async function stopApp(app) {
-  const r = running.get(app.id);
+  const r = getRunning(app.id);
   if (!r) return;
-  running.delete(app.id);
+  unregisterRunning(app.id);
   await closeServer(r.server);
   await callStop(app, r.mod);
   forgetModule(r.file);
@@ -458,7 +413,7 @@ function view(app) {
     channel: app.channel,
     autoUpdate: app.autoUpdate,
     wantRunning: app.wantRunning,
-    running: running.has(app.id),
+    running: isRunning(app.id),
     busy: busy.get(app.id) || null,
     current: inst(app.current),
     previous: inst(app.previous),

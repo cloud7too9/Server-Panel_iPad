@@ -144,3 +144,24 @@ Neu geprüft gegen nachgebauten Server: Auswahl des ersten passenden Releases (E
 Neu geprüft: gültige/ungültige Prüfsummen (Großschreibung, Whitespace, leer), JSON-Fehler, Portgrenzen und Typen, Panel-Port, belegter Port mit Name der ersten anderen App, eigener Port erlaubt, minNode als Zahl/Text/fehlend, Reihenfolge der Prüfungen, Modulvertrag mit fehlenden/falschen Funktionen, Pflicht-Assets als Kopie. Die Integration in `install`/`startApp` decken die Verhaltenstests ab (falsche Prüfsumme, doppelter Port).
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-06.
+
+## MIG-06 – Laufzeitinfrastruktur (11.12.2026)
+
+**Neue Dateien:** `backend/infrastructure/runtime/registry.js` (isRunning, getRunning, registerRunning, unregisterRunning; private `running`-Map), `module-loader.js` (loadModule, forgetModule), `server.js` (createServer, listen, closeServer), `app-handler.js` (appHandler). Test: `test/unit/runtime.test.js`.
+
+**Geändert:** `startApp`, `stopApp` und `view` in `panel.js` nutzen die Registry statt der Map, `startApp` lädt über `loadModule` und erzeugt den App-Server über `createServer`. Der Panel-Server in `main` bleibt bis MIG-13 unverändert (eigene Bind-Adresse).
+
+**Verhalten:** unverändert. App-Server auf 0.0.0.0, handle() mit 30 s, closeServer mit 3 s und `closeAllConnections`, Cache-Löschen über `require.resolve`. Einziger technischer Unterschied: Der native `require` der App kommt jetzt aus `module-loader.js` statt aus `panel.js`, damit ist `module.parent` der geladenen App ein anderes Modul. Apps nach Vertrag nutzen das nicht; im Bundle gibt es ohnehin nur ein Modul.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 56/56 bestanden |
+| `node18 --test` | 56/56 bestanden |
+
+Neu geprüft: Registry, Laden einer externen Datei, Cache bleibt bis `forgetModule`, danach neuer Stand, Laden über Symlink, fehlende Datei, Server auf 0.0.0.0, EADDRINUSE ohne hängenden Listener, closeServer, appHandler mit Methode/Pfad/Query/Headern/Body als Buffer, Objekt-/Buffer-/Promise-Antworten, 500 mit Protokolleintrag bei Fehler bzw. ungültiger Antwort, 413. Nicht geprüft: 30-s-Timeout von handle() (Code unverändert übernommen, Test wäre zu langsam).
+
+**Beobachtung beim Testen:** Wird eine geladene Datei gelöscht, meldet Nodes Pfadcache beim erneuten `require` je nach Fall ENOENT statt MODULE_NOT_FOUND. Das ist Node-Verhalten und war vorher genauso; der Test prüft nur, dass ein Fehler kommt.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-07.
