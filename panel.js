@@ -50,6 +50,8 @@ const { isRunning, getRunning, registerRunning, unregisterRunning } = require('.
 const { loadModule, forgetModule } = require('./backend/infrastructure/runtime/module-loader');
 const { createServer, listen, closeServer } = require('./backend/infrastructure/runtime/server');
 const { appHandler } = require('./backend/infrastructure/runtime/app-handler');
+const { exclusive, getBusy } = require('./backend/core/actions/queue');
+const { withApp } = require('./backend/core/actions/execute');
 const { appDir, appDataDir, versionsDir, versionRelDir, resolveDataPath } = require('./backend/infrastructure/storage/paths');
 
 // Apps prüfen das und starten dann keinen eigenen Server
@@ -266,44 +268,6 @@ async function switchTo(app, inst, what, fresh) {
 
 // ===================================================================== Aktionen
 
-// Pro App läuft immer nur eine Aktion gleichzeitig
-const queues = new Map();
-const busy = new Map(); // App-ID → Beschreibung der laufenden Aktion
-
-function exclusive(id, label, fn) {
-  const prev = queues.get(id) || Promise.resolve();
-  const run = prev.then(function () {
-    busy.set(id, label);
-    return fn();
-  }).finally(function () {
-    busy.delete(id);
-  });
-  queues.set(id, run.catch(function () {}));
-  return run;
-}
-
-// Führt fn mit der App aus und merkt sich einen Fehler für die Anzeige:
-// in app.error (Starten, Update …) oder in app.checkError (Suche nach Updates)
-function withApp(id, label, fn, errorField) {
-  const field = errorField || 'error';
-  return exclusive(id, label, async function () {
-    const app = findApp(id);
-    if (!app) throw new PanelError(404, 'App nicht gefunden');
-    try {
-      const result = await fn(app);
-      app[field] = null;
-      if (findApp(id)) saveState();
-      return result;
-    } catch (e) {
-      if (findApp(id)) {
-        app[field] = errText(e);
-        saveState();
-      }
-      throw e;
-    }
-  });
-}
-
 async function checkApp(app) {
   app.lastCheck = new Date().toISOString();
   const rel = await latestRelease(app);
@@ -414,7 +378,7 @@ function view(app) {
     autoUpdate: app.autoUpdate,
     wantRunning: app.wantRunning,
     running: isRunning(app.id),
-    busy: busy.get(app.id) || null,
+    busy: getBusy(app.id),
     current: inst(app.current),
     previous: inst(app.previous),
     latest: app.latest ? { version: app.latest.version, tag: app.latest.tag, prerelease: app.latest.prerelease, publishedAt: app.latest.publishedAt, url: app.latest.url } : null,

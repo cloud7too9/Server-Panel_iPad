@@ -165,3 +165,22 @@ Neu geprüft: Registry, Laden einer externen Datei, Cache bleibt bis `forgetModu
 **Beobachtung beim Testen:** Wird eine geladene Datei gelöscht, meldet Nodes Pfadcache beim erneuten `require` je nach Fall ENOENT statt MODULE_NOT_FOUND. Das ist Node-Verhalten und war vorher genauso; der Test prüft nur, dass ein Fehler kommt.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-07.
+
+## MIG-07 – Aktionskoordination (11.12.2026)
+
+**Neue Dateien:** `backend/core/actions/queue.js` (exclusive, getBusy; private `queues` und `busy`), `backend/core/actions/execute.js` (withApp). Test: `test/unit/actions.test.js`.
+
+**Geändert:** `panel.js` nutzt die Module; `view` liest den Busy-Text über `getBusy` statt über die Map.
+
+**Verhalten:** unverändert, Code wörtlich übernommen. `getBusy` liefert `busy.get(id) || null` wie vorher der Ausdruck in `view`. Keine zusätzliche Sperre, keine Verschachtelung derselben ID (MR-04); die Aufrufstellen sind dieselben wie im Referenzstand.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 61/61 bestanden |
+| `node18 --test` | 61/61 bestanden |
+
+Neu geprüft: Reihenfolge pro ID, Parallelität verschiedener IDs, Busy-Text während und nach der Aktion, Weiterlaufen nach Fehler, withApp mit 404, gleicher App-Referenz, Setzen/Löschen von `error` bzw. `checkError` mit Speichern, kein Speichern wenn die App während der Aktion entfernt wurde (Erfolg und Fehler).
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-08.
