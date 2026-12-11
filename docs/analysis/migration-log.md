@@ -245,3 +245,24 @@ Neu geprüft (zusätzlich zu den Verhaltenstests für Update, Vorabversion, kapu
 Neu geprüft: Voreinstellungen beim Anbinden (Kanal, Auto-Update, Meldung), Startfehler beim Anbinden, gleichzeitiges Anbinden desselben Repos (zweites 409 aus der Warteschlange), synchroner Fehler bei ungültiger Adresse, Kanalwechsel mit Zurücksetzen, gleicher Kanal ohne Zurücksetzen, strenges `autoUpdate`, ungültiger Kanal ohne Teiländerung, Speichern und Protokoll, Entfernen ohne fremde App-Daten anzufassen, zweites Entfernen 404.
 
 **Offene Punkte:** keine. **Nächster Schritt:** MIG-11.
+
+## MIG-11 – API (11.12.2026)
+
+**Neue Dateien:** `backend/api/security.js` (hostAllowed, parseJsonBody), `backend/api/presenter.js` (view), `backend/api/router.js` (createPanelRouter, json), `backend/api/handler.js` (createPanelHandler). Test: `test/unit/api.test.js`.
+
+**Geändert:** `panel.js` enthält keine API mehr. `main` erzeugt den Server-Handler mit `createPanelHandler(createPanelRouter(FRONTEND))`; bis MIG-12 kommt das HTML noch aus der Konstante in `panel.js`. `hostAllowed` für die Exporte kommt aus `security.js`.
+
+**Verhalten:** unverändert, Routen wörtlich übernommen. Der Router liest keine Dateien und kennt die Herkunft des HTML nicht (AE-09); `/` und `/index.html` liefern dasselbe eingesetzte HTML. `json` liegt im Router, der Handler importiert es von dort (kein Zyklus). Start/Stop/Restart/Check/Update/Rollback laufen genau einmal in withApp, `wantRunning` und `checkError` wie bisher; PATCH/DELETE delegieren an die Repository-Funktionen, POST `/api/apps` an addApp ohne zusätzliche Sperre. Host-Prüfung vor dem Lesen des Body.
+
+**Tests:**
+
+| Befehl | Ergebnis |
+|---|---|
+| `node --test` (Node 22) | 84/84 bestanden |
+| `node18 --test` | 84/84 bestanden |
+
+Neu geprüft: Test-HTML einsetzbar, Felder von `/api/panel`, `/api/apps`, Protokolle, AppView exakt (ohne `dir` und Asset-Adressen, Fallbacks auf `null`, Name aus dem Repo), 404/405/415/400 für Pfade, Methoden und Inhalte, Content-Type mit Zusatz und Großschreibung, leerer Body → `{}`, `start` setzt `wantRunning` auch bei Fehler, PATCH und Stopp über den Router, Handler mit 403 ohne Router-Aufruf, PanelError-Status, unerwarteter Fehler → 500 mit Stack im Panel-Protokoll, 413 ohne Router-Aufruf.
+
+**Beobachtung:** Fehlertexte, die Node beim Laden einer fehlenden `bundle.js` erzeugt, enthalten die „Require stack“-Liste. Sie nennt bei den Quellen die beteiligten Moduldateien, im Bundle nur `panel.js` (vorher ebenfalls nur `panel.js`). Der von Panel-Code erzeugte Text ist gleich.
+
+**Offene Punkte:** keine. **Nächster Schritt:** MIG-12.

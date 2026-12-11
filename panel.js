@@ -23,200 +23,28 @@
  */
 
 const http = require('http');
-const net = require('net');
 
 // ===================================================================== Einstellungen
 
 // Übergang während der Migration (MIG-01 bis MIG-12): ausgelagerte Teile kommen aus backend/ und shared/
 const {
-  PANEL, PANEL_PORT, PANEL_BIND, PANEL_HOSTS, DATA_DIR, CHECK_MINUTES
+  PANEL, PANEL_PORT, PANEL_BIND, DATA_DIR, CHECK_MINUTES
 } = require('./backend/config');
-const { PanelError, errText } = require('./backend/utils/errors');
-const { addLog, panelLog, getLogs } = require('./backend/infrastructure/logging/logger');
-const { readBody, send } = require('./backend/infrastructure/network/http-helpers');
+const { errText } = require('./backend/utils/errors');
+const { addLog, panelLog } = require('./backend/infrastructure/logging/logger');
 const { lanAddresses } = require('./backend/infrastructure/network/addresses');
-const { loadState, getApps, findApp } = require('./backend/infrastructure/storage/state');
-const { startApp, stopApp, restartApp, isRunning } = require('./backend/modules/services/lifecycle');
-const { getBusy } = require('./backend/core/actions/queue');
+const { loadState, getApps } = require('./backend/infrastructure/storage/state');
+const { startApp } = require('./backend/modules/services/lifecycle');
 const { withApp } = require('./backend/core/actions/execute');
 const { isNewer } = require('./backend/modules/versions/compare');
-const { checkApp, updateApp, rollbackApp, noReleaseText } = require('./backend/modules/versions/updater');
 const { autoCheck } = require('./backend/modules/versions/scheduler');
 const { parseRepo, repoId } = require('./backend/modules/repositories/identity');
-const { addApp, configureApp, removeApp } = require('./backend/modules/repositories/repository-service');
+const { hostAllowed } = require('./backend/api/security');
+const { createPanelRouter } = require('./backend/api/router');
+const { createPanelHandler } = require('./backend/api/handler');
 
 // Apps prüfen das und starten dann keinen eigenen Server
 global.__IPAD_HOST__ = true;
-
-// ===================================================================== Oberfläche: API
-
-function view(app) {
-  const inst = function (i) {
-    return i ? { version: i.version, tag: i.tag, prerelease: i.prerelease, name: i.name, commit: i.commit, port: i.port, installedAt: i.installedAt } : null;
-  };
-  return {
-    id: app.id,
-    repo: app.repo,
-    name: app.current ? app.current.name : app.repo.split('/')[1],
-    channel: app.channel,
-    autoUpdate: app.autoUpdate,
-    wantRunning: app.wantRunning,
-    running: isRunning(app.id),
-    busy: getBusy(app.id),
-    current: inst(app.current),
-    previous: inst(app.previous),
-    latest: app.latest ? { version: app.latest.version, tag: app.latest.tag, prerelease: app.latest.prerelease, publishedAt: app.latest.publishedAt, url: app.latest.url } : null,
-    updateAvailable: !!(app.latest && app.current && isNewer(app.latest.version, app.current.version)),
-    skipVersion: app.skipVersion || null,
-    skipReason: app.skipReason || null,
-    lastCheck: app.lastCheck,
-    error: app.error || null,
-    checkError: app.checkError || null
-  };
-}
-
-function json(status, obj) {
-  return {
-    status: status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-    body: JSON.stringify(obj)
-  };
-}
-
-// Schutz gegen DNS-Rebinding: Eine fremde Webseite könnte ihren Namen auf die
-// Adresse des iPads zeigen lassen. Erlaubt sind daher nur IP-Adressen und lokale Namen.
-function hostAllowed(hostHeader) {
-  if (!hostHeader) return false;
-  let host = String(hostHeader).toLowerCase();
-  if (host[0] === '[') host = host.slice(1, host.indexOf(']'));
-  else host = host.replace(/:\d+$/, '');
-  if (net.isIP(host)) return true;
-  if (host === 'localhost' || host.indexOf('.') === -1) return true;
-  if (/\.(local|localhost|lan|home\.arpa|fritz\.box)$/.test(host)) return true;
-  return PANEL_HOSTS.indexOf(host) !== -1;
-}
-
-// Schutz gegen CSRF: application/json erzwingt beim Browser eine Rückfrage (Preflight),
-// die das Panel nicht beantwortet. Fremde Seiten kommen so nicht durch.
-function parseJsonBody(headers, body) {
-  const type = String(headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (type !== 'application/json') throw new PanelError(415, 'Content-Type muss application/json sein');
-  if (!body.length) return {};
-  let data;
-  try {
-    data = JSON.parse(body.toString('utf8'));
-  } catch (e) {
-    throw new PanelError(400, 'Ungültiges JSON');
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new PanelError(400, 'JSON-Objekt erwartet');
-  return data;
-}
-
-async function panelRoute(method, p, headers, rawBody) {
-  if (method === 'GET' && (p === '/' || p === '/index.html')) {
-    return { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, body: FRONTEND };
-  }
-  if (method === 'GET' && p === '/api/panel') {
-    return json(200, {
-      name: PANEL.name,
-      version: PANEL.version,
-      node: process.version,
-      port: PANEL_PORT,
-      nurDiesesGeraet: PANEL_BIND === '127.0.0.1' || PANEL_BIND === 'localhost',
-      lan: lanAddresses(),
-      pruefMinuten: CHECK_MINUTES
-    });
-  }
-  if (method === 'GET' && p === '/api/apps') return json(200, { apps: getApps().map(view) });
-  if (method === 'GET' && p === '/api/log') return json(200, { lines: getLogs('panel') });
-
-  const body = method === 'GET' ? {} : parseJsonBody(headers, rawBody);
-
-  if (p === '/api/apps') {
-    if (method !== 'POST') throw new PanelError(405, 'Methode nicht erlaubt');
-    const out = await addApp(body);
-    return json(201, { app: view(out.app), message: out.message });
-  }
-
-  const m = /^\/api\/apps\/([a-z0-9-]+)(?:\/([a-z]+))?$/.exec(p);
-  if (!m) throw new PanelError(404, 'Nicht gefunden: ' + p);
-  const id = m[1];
-  const action = m[2] || '';
-  if (!findApp(id)) throw new PanelError(404, 'App nicht gefunden');
-
-  if (method === 'GET' && action === 'log') return json(200, { lines: getLogs(id) });
-
-  if (!action) {
-    if (method === 'PATCH') {
-      const app = configureApp(id, body);
-      return json(200, { app: view(app), message: 'Gespeichert' });
-    }
-    if (method === 'DELETE') {
-      await removeApp(id);
-      return json(200, { message: 'Entfernt' });
-    }
-    throw new PanelError(405, 'Methode nicht erlaubt');
-  }
-
-  if (method !== 'POST') throw new PanelError(405, 'Methode nicht erlaubt');
-  let message;
-  switch (action) {
-    case 'start':
-      message = await withApp(id, 'Startet …', async function (app) {
-        app.wantRunning = true;
-        await startApp(app);
-        return 'Gestartet';
-      });
-      break;
-    case 'stop':
-      message = await withApp(id, 'Stoppt …', async function (app) {
-        app.wantRunning = false;
-        await stopApp(app);
-        return 'Gestoppt';
-      });
-      break;
-    case 'restart':
-      message = await withApp(id, 'Startet neu …', async function (app) {
-        app.wantRunning = true;
-        await restartApp(app);
-        return 'Neu gestartet';
-      });
-      break;
-    case 'check':
-      message = await withApp(id, 'Sucht nach Updates …', async function (app) {
-        const rel = await checkApp(app);
-        if (!rel) return noReleaseText(app);
-        if (app.current && isNewer(rel.version, app.current.version)) return 'Update verfügbar: ' + rel.version;
-        return 'Aktuell (' + rel.version + ')';
-      }, 'checkError');
-      break;
-    case 'update':
-      message = await withApp(id, 'Aktualisiert …', updateApp);
-      break;
-    case 'rollback':
-      message = await withApp(id, 'Wechselt zurück …', rollbackApp);
-      break;
-    default:
-      throw new PanelError(404, 'Unbekannte Aktion: ' + action);
-  }
-  return json(200, { app: view(findApp(id)), message: message });
-}
-
-function panelHandler(req, res) {
-  if (!hostAllowed(req.headers.host)) {
-    return send(res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Zugriff über diesen Hostnamen ist nicht erlaubt.');
-  }
-  readBody(req, res, function (body) {
-    const url = new URL(req.url, 'http://localhost');
-    panelRoute(req.method, url.pathname, req.headers, body).then(function (out) {
-      send(res, out.status, out.headers, out.body);
-    }, function (e) {
-      if (!(e instanceof PanelError)) panelLog('Fehler: ' + (e && e.stack || e));
-      const out = json(e instanceof PanelError ? e.status : 500, { error: errText(e) });
-      send(res, out.status, out.headers, out.body);
-    });
-  });
-}
 
 // ===================================================================== Oberfläche: Seite
 
@@ -648,7 +476,7 @@ function main() {
     panelLog('Unbehandelter Fehler, Panel läuft weiter: ' + (e && e.stack || e));
   });
 
-  const server = http.createServer(panelHandler);
+  const server = http.createServer(createPanelHandler(createPanelRouter(FRONTEND)));
   server.on('error', function (e) {
     panelLog(e.code === 'EADDRINUSE'
       ? 'Port ' + PANEL_PORT + ' ist belegt. Läuft das Panel schon?'
